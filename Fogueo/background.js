@@ -12,6 +12,7 @@ import {
   cleanCopilot, copilotGate, signalsToday, COPILOT_DEFAULTS,
   safetyAgent, indicators, indicatorAgent, guardrails, checklist,
   costSettings, paceTimes, applyPace,
+  structureAgent, featuresOf,
 } from './lib/bot.js';
 import { comparePaces } from './lib/backtest.js';
 import { themes, snapshotOf, whaleTape, recentBuys, parseSwaps } from './lib/radar.js';
@@ -1532,7 +1533,7 @@ function botOpen(s, pair, quote, router, verdict, agents, sol, settings, now) {
   s.positions[key] = {
     key, addr: pair.baseToken.address, symbol: pair.baseToken.symbol, name: pair.baseToken.name, icon: pair.info?.imageUrl || null,
     qty: sim.qty, entryPrice: sim.fillPrice, peak: sim.fillPrice, lastPrice: quote.priceUsd, costSol: sim.totalDebit, valueSol: sim.totalDebit,
-    openedAt: now, score: verdict.score, slipPct: router.slipPct, impactPct: sim.impactPct, route: router.route,
+    openedAt: now, score: verdict.score, slipPct: router.slipPct, impactPct: sim.impactPct, route: router.route, feat: agents.feat || null,
     stopPrice: sim.fillPrice * (1 - s.config.stopPct / 100), url: `https://trade.padre.gg/trade/solana/${pair.baseToken.address}`,
   };
   // Lo que valdría venderla ya: así la posición enseña desde el primer segundo lo que se han llevado las comisiones.
@@ -1555,7 +1556,7 @@ function botClose(s, key, quote, sol, settings, exit, now) {
   const ch = quote?.priceUsd > 0 ? (quote.priceUsd / p.entryPrice - 1) * 100 : null;
   s.balance += netSol;
   const pnlSol = netSol - p.costSol, pnlPct = (netSol / p.costSol - 1) * 100;
-  s.closed.push({ symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, costSol: p.costSol, netSol, pnlSol, pnlPct, exit, ch, score: p.score, feesSol: p.rtCostSol ?? null });
+  s.closed.push({ symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, costSol: p.costSol, netSol, pnlSol, pnlPct, exit, ch, score: p.score, feesSol: p.rtCostSol ?? null, feat: p.feat || null });
   if (s.closed.length > 500) s.closed.splice(0, s.closed.length - 500);
   delete s.positions[key];
   pushLog(s, { kind: 'sell', symbol: p.symbol, addr: p.addr, exit, ch, pnlSol, pnlPct, mins: Math.round((now - p.openedAt) / 60e3) }, now);
@@ -1619,16 +1620,18 @@ async function botScan(s, settings, sol, now, store = {}) {
     ]);
     const safety = safetyAgent(rc, { need: s.config.filters.needSafety });
     const ind = indicatorAgent(shield?.chart?.ind || null);
-    const debate = debateAgent(pair, { smarts, trends, shield, safety, ind });
+    const struct = structureAgent(pair, { now });
+    const debate = debateAgent(pair, { smarts, trends, shield, safety, ind, struct });
     const quote = withTax(pairToQuote(pair));
     let router = routerAgent({ quote, sizeSol: Math.min(entrySize(s), s.balance), solUsd: sol, settings, cfg: s.config, simulateBuy, simulateSell });
     if (router.ok && slots > 0 && !debate.veto) {
       const jup = await botJupRoute(addr, router.sizeSol, router.slipPct);
       if (jup) router = routerAgent({ quote, sizeSol: router.sizeSol, solUsd: sol, settings, cfg: s.config, simulateBuy, simulateSell, jup });
     }
-    const agents = { smarts, trends, debate, router, safety: { score: safety.score, veto: safety.veto, notes: safety.notes }, ind: { score: ind.score, notes: ind.notes } };
-    agents.checks = checklist({ pair, safety, ind, router, smarts, trends }, s.config);
+    const agents = { smarts, trends, debate, router, safety: { score: safety.score, veto: safety.veto, notes: safety.notes }, ind: { score: ind.score, notes: ind.notes }, struct: { score: struct.score, notes: struct.notes } };
+    agents.checks = checklist({ pair, safety, ind, router, smarts, trends, struct }, s.config);
     const verdict = decide(agents, s.config);
+    agents.feat = featuresOf({ pair, smarts, trends, safety, ind, struct, debate, score: verdict.score }, now);
     if (verdict.action === 'buy' && slots > 0 && s.balance >= 0.01) { if (botOpen(s, pair, quote, router, verdict, agents, sol, settings, now)) slots--; }
     else {
       s.stats.skipped++;
@@ -1832,7 +1835,7 @@ Object.assign(handlers, {
       if (store.session) {
         store.past = [{ id: store.session.id, startedAt: store.session.startedAt, endedAt: store.session.endedAt || Date.now(), budgetSol: store.session.config.budgetSol, balance: store.session.balance, trades: store.session.closed.length, status: store.session.status }, ...(store.past || [])].slice(0, 20);
         // Operaciones de sesiones anteriores (solo lo necesario) para aprender las horas malas.
-        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol }))].slice(-1000);
+        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol, pnlPct: c.pnlPct, feat: c.feat || null }))].slice(-1000);
       }
       store.config = cleanConfig({ ...store.config, ...(config || {}), filters: { ...store.config?.filters, ...(config?.filters || {}) } });
       if (config?.usePace) store.config = cleanConfig(applyPace(store.config, config.pace));

@@ -200,16 +200,69 @@ export function trendsAgent(pair, ctx = {}) {
     const hot = [...new Set(words(pair?.baseToken?.name).concat(words(pair?.baseToken?.symbol)))].map((w) => [w, (meta.get(w) || 0) - 1]).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1])[0];
     if (hot) { score += 0.3; notes.push(note('tema de moda: «{w}» ({n} monedas más)', { w: hot[0], n: hot[1] })); }
   }
-  if (ctx.boosted?.has(addr)) { score += 0.1; notes.push(note('alguien paga por promocionarla en DexScreener')); }
+  // Pagar promoción en DexScreener atrae compradores tarde (a menudo para venderles): no suma, resta un poco.
+  if (ctx.boosted?.has(addr)) { score -= 0.05; notes.push(note('paga promoción en DexScreener: más compradores, pero llegan tarde')); }
   if (!notes.length) notes.push(note('sin tendencia clara'));
   return { id: 'trends', score: clamp(score, -1, 1), notes };
 }
 
+// ---------- Agente 7 · Estructura del mercado ----------
+// Lo que más separa una memecoin sana de una trampa, con los datos que hay (DexScreener):
+// · ¿el volumen es de verdad? (volumen enorme frente a la liquidez = gente comprándose a sí misma)
+// · ¿la presión compradora dura? (5 min, 1 h y 6 h en la misma dirección)
+// · ¿el interés crece o se apaga? (última hora frente a la media de 6 h)
+// · ¿en qué fase está? (subió mucho en 24 h y ahora cae = están repartiendo)
+// · ¿qué edad tiene? (los primeros minutos son los de más rugs)
+export function structureAgent(pair, { now = Date.now() } = {}) {
+  const bullW = [], bearW = [], facts = [];
+  const liq = num(pair?.liquidity?.usd) || 0;
+  const t = pair?.txns || {}, v = pair?.volume || {}, pc = pair?.priceChange || {};
+  const ratio = (x) => { const b = +x?.buys || 0, s2 = +x?.sells || 0; return b + s2 >= 10 ? b / (b + s2) : null; };
+  const r5 = ratio(t.m5), r1 = ratio(t.h1), r6 = ratio(t.h6);
+  const v1 = num(v.h1) || 0, v6 = num(v.h6) || 0, v24 = num(v.h24) || 0;
+  // Volumen frente a liquidez: lo normal en una memecoin viva es 1–10 veces al día.
+  if (liq > 0 && v24 > 0) {
+    const turn = v24 / liq;
+    facts.push(note('volumen de 24 h: ×{x} su liquidez', { x: turn.toFixed(1) }));
+    if (turn > 40) bearW.push([0.3, note('mueve ×{x} su liquidez en un día: mucho volumen falso (bots comprándose a sí mismos)', { x: turn.toFixed(0) })]);
+    else if (turn >= 1.5 && turn <= 15) bullW.push([0.1, note('volumen real para su liquidez')]);
+    else if (turn < 0.5) bearW.push([0.15, note('casi nadie la opera para la liquidez que tiene')]);
+  }
+  // Presión compradora en varias ventanas.
+  if (r5 != null && r1 != null) {
+    facts.push(note('compras: {a} en 5 min · {b} en 1 h', { a: pctAbs(r5 * 100), b: pctAbs(r1 * 100) }));
+    if (r5 >= 0.55 && r1 >= 0.53 && (r6 == null || r6 >= 0.5)) bullW.push([0.2, note('la presión compradora dura (5 min, 1 h y 6 h)')]);
+    else if (r1 >= 0.55 && r6 != null && r6 < 0.45) bearW.push([0.15, note('compran en la última hora pero llevan 6 h vendiendo: rebote dentro de una caída')]);
+    else if (r5 < 0.45 && r1 < 0.48) bearW.push([0.2, note('venden más de lo que compran desde hace rato')]);
+  }
+  // ¿El interés crece?
+  if (v6 > 0) {
+    const pace = (v1 * 6) / v6;
+    if (pace >= 1.8) bullW.push([0.15, note('el interés crece: la última hora mueve ×{x} su media de 6 h', { x: pace.toFixed(1) })]);
+    else if (pace <= 0.4) bearW.push([0.15, note('el interés se apaga: la última hora mueve ×{x} su media', { x: pace.toFixed(1) })]);
+  }
+  // Fase: después de una subida enorme, si cae, están repartiendo.
+  const h1 = num(pc.h1), h6 = num(pc.h6), h24 = num(pc.h24), m5 = num(pc.m5);
+  if (h24 != null && h24 > 400 && h1 != null && h1 < -5) bearW.push([0.3, note('subió {a} en 24 h y ahora baja: los primeros están vendiendo', { a: pctTxt(h24, 0) })]);
+  // Mejor entrada que perseguir: pequeño respiro dentro de una subida.
+  if (h6 != null && h6 > 20 && h1 != null && h1 > 0 && m5 != null && m5 < 0 && m5 > -8) bullW.push([0.15, note('respira dentro de una subida: mejor entrada que perseguir')]);
+  if (m5 != null && m5 > 25) bearW.push([0.2, note('{v} en 5 min: entrar aquí es perseguir la vela', { v: pctTxt(m5, 0) })]);
+  // Edad.
+  const ageMin = pair?.pairCreatedAt ? (now - pair.pairCreatedAt) / 60e3 : null;
+  if (ageMin != null) {
+    facts.push(note('edad: {d}', { d: ageMin < 120 ? `${Math.round(ageMin)} min` : `${Math.round(ageMin / 60)} h` }));
+    if (ageMin < 30) bearW.push([0.15, note('menos de 30 min de vida: la franja con más rugs')]);
+    else if (ageMin >= 60 && ageMin <= 24 * 60) bullW.push([0.05, note('ha sobrevivido a su primera hora')]);
+  }
+  const score = clamp(bullW.reduce((a, [w]) => a + w, 0) - bearW.reduce((a, [w]) => a + w, 0), -1, 1);
+  return { id: 'struct', score, veto: null, bullW, bearW, notes: facts, data: { r5, r1, r6, turn: liq ? v24 / liq : null, ageMin } };
+}
+
 // ---------- Agente 3 · Debate (toro contra oso, con derecho a veto) ----------
-export function debateAgent(pair, { smarts, trends, shield, safety, ind } = {}) {
+export function debateAgent(pair, { smarts, trends, shield, safety, ind, struct } = {}) {
   const bull = [], bear = []; let veto = null;
   // Lo que dicen Seguridad e Indicadores también entra en la discusión (y su veto manda).
-  for (const a of [safety, ind]) { if (!a) continue; bull.push(...(a.bullW || [])); bear.push(...(a.bearW || [])); veto = veto || a.veto || null; }
+  for (const a of [safety, ind, struct]) { if (!a) continue; bull.push(...(a.bullW || [])); bear.push(...(a.bearW || [])); veto = veto || a.veto || null; }
   const liq = num(pair?.liquidity?.usd) || 0, mc = num(pair?.marketCap ?? pair?.fdv) || 0;
   const ratio = mc ? liq / mc : 0;
   if (ratio >= 0.12) bull.push([0.2, note('liquidez sana para su tamaño ({p} del market cap)', { p: pctAbs(ratio * 100) })]);
@@ -325,14 +378,21 @@ export function indicators(ohlcv) {
 export function indicatorAgent(ind) {
   const bullW = [], bearW = [], checks = []; let veto = null;
   if (!ind) return { id: 'ind', score: null, veto, bullW, bearW, checks: [{ ok: null, n: note('sin velas suficientes para calcular indicadores') }], notes: [note('sin velas suficientes para calcular indicadores')] };
+  // En memecoins un RSI alto es fuerza, no aviso de giro: lo que de verdad sale caro es entrar
+  // muy estirado sobre la media (persiguiendo). Por eso manda la distancia a la media de 21.
   const r = ind.rsi;
+  const ext = ind.ema21 > 0 ? (ind.last / ind.ema21 - 1) * 100 : null;
+  if (ext != null && ext > 25) { const n = note('{p} por encima de su media: muy estirada, entrar aquí es perseguir', { p: pctAbs(ext, 0) }); bearW.push([ext > 50 ? 0.35 : 0.2, n]); checks.push({ ok: false, n }); }
   if (r != null) {
     const n = note('RSI {v}', { v: Math.round(r) });
-    if (r >= 85) { bearW.push([0.35, note('RSI {v}: sobrecomprada, suele corregir', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
-    else if (r >= 75) { bearW.push([0.15, note('RSI {v}: caliente', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
+    if (r >= 90 && ext != null && ext > 15) { bearW.push([0.2, note('RSI {v} y lejos de su media: subida agotándose', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
     else if (r <= 25) { bearW.push([0.25, note('RSI {v}: cae sin freno (no cojas el cuchillo)', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
-    else if (r >= 50) { bullW.push([0.1, note('RSI {v}: fuerza sin pasarse', { v: Math.round(r) })]); checks.push({ ok: true, n }); }
+    else if (r >= 55) { bullW.push([0.1, note('RSI {v}: tiene fuerza', { v: Math.round(r) })]); checks.push({ ok: true, n }); }
     else checks.push({ ok: null, n });
+  }
+  // La mejor entrada en tendencia: vuelve a tocar su media sin romperla.
+  if (ind.ema9 > ind.ema21 && ext != null && ext >= -2 && ext <= 4 && (r == null || (r >= 40 && r <= 65))) {
+    const n = note('vuelve a apoyarse en su media dentro de la subida: la mejor entrada'); bullW.push([0.25, n]); checks.push({ ok: true, n });
   }
   if (ind.ema9 != null && ind.ema21 != null) {
     if (ind.ema9 > ind.ema21 && ind.last >= ind.ema21) { const n = note('media rápida sobre la lenta: tendencia de subida'); bullW.push([0.15, n]); checks.push({ ok: true, n }); }
@@ -349,6 +409,7 @@ export function indicatorAgent(ind) {
   if (ind.ema9 != null && ind.ema21 != null) facts.push(note(ind.ema9 >= ind.ema21 ? 'medias 9/21: subiendo' : 'medias 9/21: bajando'));
   facts.push(note('volumen reciente: ×{x} lo normal', { x: ind.volSpike.toFixed(1) }));
   facts.push(note('distancia al máximo: {p}', { p: pctTxt(ind.fromHigh, Math.abs(ind.fromHigh) < 10 ? 1 : 0) }));
+  if (ind.ema21 > 0) facts.push(note('sobre su media de 21: {p}', { p: pctTxt((ind.last / ind.ema21 - 1) * 100, 1) }));
   return { id: 'ind', score, veto, bullW, bearW, checks, notes: facts };
 }
 
@@ -379,13 +440,54 @@ export function guardrails(session, { now = Date.now(), solH1 = null, tzOffsetMi
   return null;
 }
 
+// Lo que tenía cada operación al entrar (para aprender después qué funciona de verdad en TUS operaciones).
+export function featuresOf({ pair, smarts, trends, safety, ind, struct, debate, score }, now = Date.now()) {
+  const liq = num(pair?.liquidity?.usd) || 0, mc = num(pair?.marketCap ?? pair?.fdv) || 0;
+  const r = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 1000) / 1000);
+  return {
+    liqMc: r(mc ? liq / mc : null), turn: r(struct?.data?.turn), r5: r(smarts?.data?.r5), r1: r(smarts?.data?.r1), avg: r(smarts?.data?.avg),
+    accel: r(smarts?.data?.accel), h1: r(num(pair?.priceChange?.h1)), m5: r(num(pair?.priceChange?.m5)),
+    ageH: r(pair?.pairCreatedAt ? (now - pair.pairCreatedAt) / 3600e3 : null), mc: r(mc),
+    smarts: r(smarts?.score), trends: r(trends?.score), safety: r(safety?.score), ind: r(ind?.score), struct: r(struct?.score), debate: r(debate?.score), score: r(score),
+  };
+}
+const FEATURE_TXT = {
+  liqMc: 'liquidez / market cap', turn: 'volumen 24 h / liquidez', r5: 'compras en 5 min', r1: 'compras en 1 h', avg: 'tamaño medio de orden',
+  accel: 'aceleración del volumen', h1: 'subida en 1 h', m5: 'subida en 5 min', ageH: 'edad', mc: 'market cap',
+  smarts: 'nota de Dinero inteligente', trends: 'nota de Tendencias', safety: 'nota de Seguridad', ind: 'nota de Indicadores', struct: 'nota de Estructura', debate: 'nota del Debate', score: 'nota final',
+};
+// ¿Qué separa tus operaciones ganadoras de las perdedoras? Para cada dato, compara la mitad alta con la baja.
+export function learnFromTrades(closed, { min = 12 } = {}) {
+  const rows = (closed || []).filter((c) => c.feat && Number.isFinite(c.pnlPct));
+  if (rows.length < min) return { n: rows.length, min, findings: [] };
+  const out = [];
+  for (const k of Object.keys(FEATURE_TXT)) {
+    const xs = rows.filter((c) => Number.isFinite(c.feat[k]));
+    if (xs.length < min) continue;
+    // Mitad baja y mitad alta por orden (así los empates en la mediana no dejan un grupo vacío).
+    const sorted = xs.slice().sort((a, b) => a.feat[k] - b.feat[k]);
+    const half = Math.floor(sorted.length / 2);
+    const lo = sorted.slice(0, half), hi = sorted.slice(half);
+    const med = lo.at(-1).feat[k];
+    if (med === hi[0].feat[k] && sorted[0].feat[k] === sorted.at(-1).feat[k]) continue;   // todas iguales: nada que comparar
+    if (hi.length < 4 || lo.length < 4) continue;
+    const st = (g) => ({ n: g.length, win: g.filter((c) => c.pnlPct > 0).length / g.length, avg: g.reduce((a, c) => a + c.pnlPct, 0) / g.length });
+    const H = st(hi), L = st(lo);
+    out.push({ key: k, label: FEATURE_TXT[k], med, hi: H, lo: L, gap: H.avg - L.avg });
+  }
+  out.sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
+  return { n: rows.length, min, findings: out.slice(0, 5) };
+}
+
 // Repaso final antes de comprar: todo lo que se ha mirado, en una lista de sí / no.
-export function checklist({ pair, safety, ind, router, smarts, trends }, cfg) {
+export function checklist({ pair, safety, ind, router, smarts, trends, struct }, cfg) {
   const out = [];
   const liq = num(pair?.liquidity?.usd) || 0, mc = num(pair?.marketCap ?? pair?.fdv) || 0;
   out.push({ ok: true, n: note('pasa los filtros (liquidez {l}, market cap {m})', { l: usdTxt(liq), m: usdTxt(mc) }) });
   for (const c of safety?.checks || []) out.push(c);
   for (const c of ind?.checks || []) out.push(c);
+  for (const [, n] of struct?.bullW || []) out.push({ ok: true, n });
+  for (const [, n] of struct?.bearW || []) out.push({ ok: false, n });
   if (smarts?.score != null) out.push({ ok: smarts.score > 0 ? true : smarts.score < 0 ? false : null, n: note('flujo de órdenes') });
   if (trends?.score != null) out.push({ ok: trends.score > 0 ? true : trends.score < 0 ? false : null, n: note('tendencia') });
   if (router) out.push({ ok: !!router.ok, n: router.ok && router.costPct != null ? note('ida y vuelta {v} (máximo {m})', { v: pctAbs(router.costPct, 1), m: pctAbs(cfg.maxCostPct) }) : router.notes?.[0] || note('ruta') });

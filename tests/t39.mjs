@@ -55,7 +55,7 @@ await pg.evaluate(() => new Promise((res) => chrome.runtime.sendMessage({ type: 
 await pg.reload(); await pg.waitForTimeout(900);
 const store = () => sw.evaluate(() => chrome.storage.local.get('blankfireBot').then((g) => g.blankfireBot));
 
-ok(/Pon a prueba el bot/.test(await pg.innerText('body')) && (await pg.locator('.flow li').count()) === 9 && (await pg.locator('.care li').count()) >= 5, 'sin sesión explica los 9 pasos (restricciones, filtros, 6 agentes, ejecutor) y de qué tener cuidado');
+ok(/Pon a prueba el bot/.test(await pg.innerText('body')) && (await pg.locator('.flow li').count()) === 10 && (await pg.locator('.care li').count()) >= 5, 'sin sesión explica los 10 pasos (restricciones, filtros, 7 agentes, ejecutor) y de qué tener cuidado');
 await pg.screenshot({ path: TDIR + 't39-intro-es.png', fullPage: true });
 // Con poco saldo la ventana dice cuánto se va en comisiones y lo que hay que ganar para no perder.
 await pg.fill('input[name="budgetSol"][form="startForm"]', '0.13');
@@ -92,7 +92,7 @@ ok(Math.abs(s.balance + p.costSol - 10) < 1e-9 && p.costSol <= 2.05, 'gasta ≤ 
 // Abrir los detalles de la compra.
 await pg.locator('.ev.k-buy .ev-row').first().click();
 await pg.waitForTimeout(300);
-ok((await pg.locator('.ev.k-buy .agent').count()) === 7 && /A favor/.test(await pg.locator('.ev.k-buy .agents').innerText()) && (await pg.locator('.ev.k-buy .ck.ok').count()) >= 3 && (await pg.locator('.ev.k-buy .verify a').count()) === 4, 'al pulsar la compra se ven los seis agentes, el debate, el repaso de sí / no y los enlaces para comprobarlo');
+ok((await pg.locator('.ev.k-buy .cr').count()) === 5 && /A favor/.test(await pg.locator('.ev.k-buy .debate2').innerText()) && (await pg.locator('.ev.k-buy .ck.ok').count()) >= 3 && (await pg.locator('.ev.k-buy .verify a').count()) === 4 && (await pg.locator('.ev.k-buy .route').count()) === 1, 'al pulsar la compra: una fila por agente (5), el debate, la orden, el repaso plegado y los enlaces para comprobarlo');
 await pg.screenshot({ path: TDIR + 't39-live-es.png', fullPage: true });
 
 // Stop duro: el precio cae un 9 %.

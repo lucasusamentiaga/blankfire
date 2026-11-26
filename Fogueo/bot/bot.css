@@ -400,3 +400,44 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .cklist.one { grid-template-columns: 1fr; font-size: 12.5px; }
 .steps { display: grid; gap: 4px; padding-left: 18px; list-style: decimal; font-size: 12.5px; color: var(--fx-ink-2); margin: 8px 0 10px; }
 .tg .cop { margin-top: 4px; }
+
+/* ================= 1.26 · Una decisión de un vistazo (sin tarjetas repetidas) ================= */
+.agents { display: block; padding: 6px 6px 16px 64px; }
+.dp { display: grid; gap: 14px; max-width: 980px; }
+/* El consejo: una fila por agente — nombre, nota y lo que ha visto */
+.council { display: grid; border-radius: var(--fx-r); background: var(--fx-raise); }
+.cr { display: grid; grid-template-columns: 128px 76px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 9px 14px; font-size: 13px; }
+.cr + .cr { border-top: 1px solid var(--fx-line-soft); }
+.cr-n { font-weight: 600; color: var(--fx-ink); }
+.cr .sbar { align-self: center; }
+.cr-f { color: var(--fx-ink-2); text-wrap: pretty; min-width: 0; }
+.cr-f .sep { color: var(--fx-ink-3); }
+.cr.veto { background: var(--fx-down-wash); }
+.cr.veto .cr-f, .cr.veto .cr-f b { color: var(--fx-down); }
+/* La discusión: a favor y en contra, en columnas que se leen a la vez */
+.debate2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; font-size: 13px; }
+.debate2 .veto { grid-column: 1 / -1; }
+.debate2 h5 { font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+.debate2 .pros h5 { color: var(--fx-up); }
+.debate2 .cons h5 { color: var(--fx-down); }
+.debate2 li { color: var(--fx-ink-2); padding: 2px 0 2px 14px; position: relative; text-wrap: pretty; }
+.debate2 li::before { content: ''; position: absolute; left: 2px; top: 0.72em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.45; }
+.route { font-size: 12.5px; color: var(--fx-ink-2); }
+.route.no b { color: var(--fx-down); }
+.ck-more > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--fx-ink-2); padding: 2px 0; width: max-content; }
+.ck-more > summary:hover { color: var(--fx-ink); }
+.ck-more .cklist { margin-top: 8px; }
+.dp .verify { margin-top: 0; }
+@media (max-width: 760px) {
+  .agents { padding-left: 6px; }
+  .cr { grid-template-columns: 1fr 76px; }
+  .cr-f { grid-column: 1 / -1; }
+  .debate2 { grid-template-columns: 1fr; }
+}
+
+/* Lo que funciona en tus operaciones */
+.lf { display: grid; gap: 10px; }
+.lf li { display: grid; gap: 3px; font-size: 12.5px; }
+.lf-k { font-weight: 600; color: var(--fx-ink); }
+.lf-r { display: grid; grid-template-columns: minmax(0, 1fr) auto 76px; gap: 10px; align-items: baseline; color: var(--fx-ink-2); }
+.lf-r small { color: var(--fx-ink-3); text-align: right; }

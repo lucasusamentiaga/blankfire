@@ -1,5 +1,5 @@
 // Seguridad (RugCheck), indicadores, restricciones y repaso del bot: lógica pura.
-import { exitReason, applyPace, safetyAgent, indicators, indicatorAgent, rsi, ema, guardrails, badHours, checklist, filterPair, cleanConfig, debateAgent, decide, freshSession, BOT_DEFAULTS } from '../Fogueo/lib/bot.js';
+import { structureAgent, learnFromTrades, featuresOf, exitReason, applyPace, safetyAgent, indicators, indicatorAgent, rsi, ema, guardrails, badHours, checklist, filterPair, cleanConfig, debateAgent, decide, freshSession, BOT_DEFAULTS } from '../Fogueo/lib/bot.js';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); };
 const R = (name, level = 'warn', value = '') => ({ name, level, value });
 
@@ -80,6 +80,37 @@ ok(exitReason({ ...pz, peak: 1.07 }, 1.024, fastCfg)?.id === 'trail', 'subió +7
 ok(exitReason({ ...pz, peak: 1.07 }, 1.03, fastCfg) === null, 'si sigue por encima del coste, aguanta');
 ok(exitReason({ ...pz, peak: 1.03 }, 1.02, fastCfg) === null, 'sin haber cubierto de sobra el coste, no actúa (manda el stop normal)');
 ok(exitReason({ entryPrice: 1, openedAt: Date.now(), peak: 1.07 }, 1.024, fastCfg) === null, 'posiciones antiguas sin dato de coste: igual que antes');
+
+// --- Estructura del mercado
+const NOWS = Date.now();
+const base = { liquidity: { usd: 100000 }, pairCreatedAt: NOWS - 5 * 3600e3, priceChange: { m5: 1, h1: 10, h6: 30, h24: 60 } };
+const healthy = structureAgent({ ...base, volume: { h1: 60000, h6: 200000, h24: 500000 }, txns: { m5: { buys: 60, sells: 30 }, h1: { buys: 400, sells: 250 }, h6: { buys: 2000, sells: 1500 } } }, { now: NOWS });
+ok(healthy.score > 0 && healthy.bullW.some(([, n]) => /dura/.test(n.t)), 'presión compradora que dura en 5 min, 1 h y 6 h: a favor');
+const wash = structureAgent({ ...base, volume: { h1: 900000, h6: 4e6, h24: 9e6 }, txns: { m5: { buys: 60, sells: 50 }, h1: { buys: 400, sells: 390 } } }, { now: NOWS });
+ok(wash.bearW.some(([, n]) => /falso/.test(n.t)), 'mueve 90 veces su liquidez en un día: volumen falso');
+const dist = structureAgent({ ...base, priceChange: { m5: -3, h1: -12, h6: -20, h24: 800 }, volume: { h1: 50000, h6: 300000, h24: 600000 }, txns: { m5: { buys: 30, sells: 50 }, h1: { buys: 200, sells: 300 } } }, { now: NOWS });
+ok(dist.score < 0 && dist.bearW.some(([, n]) => /vendiendo/.test(n.t)), 'subió +800 % en 24 h y ahora cae: están repartiendo');
+const baby = structureAgent({ ...base, pairCreatedAt: NOWS - 12 * 60e3, volume: { h24: 100000 } }, { now: NOWS });
+ok(baby.bearW.some(([, n]) => /30 min/.test(n.t)), 'menos de 30 min de vida: avisa');
+ok(structureAgent({}, { now: NOWS }).score === 0, 'sin datos: no opina');
+const dip = structureAgent({ ...base, priceChange: { m5: -3, h1: 6, h6: 40, h24: 70 }, volume: { h24: 300000 } }, { now: NOWS });
+ok(dip.bullW.some(([, n]) => /respira/.test(n.t)), 'respiro dentro de una subida: mejor entrada');
+
+// --- Indicadores pensados para memecoins: un RSI alto en subida no es malo; lo malo es entrar muy estirado
+const trendUp = indicatorAgent({ n: 60, rsi: 88, ema9: 1.1, ema21: 1.05, last: 1.12, fromHigh: -1, volSpike: 1.2, green: 3 });
+ok(!trendUp.bearW.some(([, n]) => /RSI/.test(n.t)), 'RSI 88 con el precio cerca de su media: no penaliza');
+const stretched = indicatorAgent({ n: 60, rsi: 95, ema9: 1.3, ema21: 1.0, last: 1.6, fromHigh: -1, volSpike: 1.2, green: 3 });
+ok(stretched.score < trendUp.score && stretched.bearW.some(([, n]) => /estirada/.test(n.t)), '60 % por encima de su media: perseguir, en contra');
+const pull = indicatorAgent({ n: 60, rsi: 52, ema9: 1.06, ema21: 1.0, last: 1.01, fromHigh: -10, volSpike: 1, green: 2 });
+ok(pull.bullW.some(([, n]) => /media dentro de la subida/.test(n.t)), 'vuelve a su media en plena subida: la mejor entrada');
+
+// --- Aprender de tus operaciones
+const fake = Array.from({ length: 30 }, (_, i) => ({ pnlPct: i % 2 ? 12 : -8, feat: { r5: i % 2 ? 0.7 : 0.45, ageH: 3 } }));
+const L = learnFromTrades(fake);
+ok(L.findings[0]?.key === 'r5' && L.findings[0].hi.avg > 0 && L.findings[0].lo.avg < 0, 'descubre qué dato separa ganadoras de perdedoras (aquí: compras en 5 min)');
+ok(learnFromTrades(fake.slice(0, 5)).findings.length === 0, 'con pocas operaciones no saca conclusiones');
+const ft = featuresOf({ pair: { liquidity: { usd: 1e5 }, marketCap: 1e6, priceChange: { h1: 10 } }, smarts: { score: 0.5, data: { r5: 0.6 } }, score: 0.4 });
+ok(ft.liqMc === 0.1 && ft.r5 === 0.6 && ft.score === 0.4 && JSON.stringify(ft).length < 600, 'lo que se guarda de cada entrada es poco y útil');
 
 // --- Repaso
 const ck = checklist({ pair, safety: safetyAgent({ risks: [], score_normalised: 1, lpLockedPct: 100 }), ind: indicatorAgent(iu), router: { ok: true, costPct: 6.2 }, smarts: { score: 0.4 }, trends: { score: -0.1 } }, cfg);

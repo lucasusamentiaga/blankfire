@@ -3,6 +3,25 @@
     "ai": false
   },
   "releases": {
+    "1.26.0": {
+      "date": "2026-11-26",
+      "es": [
+        "Nuevo agente «Estructura»: detecta volumen falso (bots comprándose a sí mismos), mira si la presión compradora dura en 5 min, 1 h y 6 h, si el interés crece o se apaga, si los primeros están vendiendo tras una subida enorme y la edad de la moneda",
+        "Indicadores pensados para memecoins: un RSI alto ya no resta (en memecoins es fuerza); lo que resta es entrar muy estirado sobre su media. Y suma volver a apoyarse en la media en plena subida, la mejor entrada",
+        "Pagar promoción en DexScreener ya no suma: atrae compradores que llegan tarde",
+        "«Lo que funciona en tus operaciones»: con 12 operaciones o más, te enseña qué datos tenían tus ganadoras frente a tus perdedoras",
+        "Cada decisión se lee de un vistazo: una fila por agente con su nota y lo que vio, a favor y en contra en dos columnas, la orden y el repaso completo plegado",
+        "Arreglado: «Avisos al móvil» y «Ajustes avanzados» se abrían o cerraban solos"
+      ],
+      "en": [
+        "New “Structure” agent: spots fake volume (bots buying from themselves), checks whether buying pressure holds over 5 min, 1 h and 6 h, whether interest is growing or fading, whether early holders are selling after a huge run, and the coin's age",
+        "Indicators built for memecoins: a high RSI no longer counts against (in memecoins it's strength); being very stretched above its average does. Returning to the average mid-rise counts for — the best entry",
+        "Paying for DexScreener promotion no longer counts for: it attracts late buyers",
+        "“What works in your trades”: from 12 trades on, shows what your winners had versus your losers",
+        "Each decision reads at a glance: one row per agent with its score and what it saw, for and against in two columns, the order and the full checklist folded",
+        "Fixed: “Phone alerts” and “Advanced settings” opened or closed by themselves"
+      ]
+    },
     "1.25.0": {
       "date": "2026-11-26",
       "es": [

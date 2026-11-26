@@ -2,7 +2,7 @@
 import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
-import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, RECAP_MS, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes } from '../lib/bot.js';
+import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, RECAP_MS, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,9 +21,11 @@ const AGENTS = {
   debate: { name: 'Debate', what: 'Un toro y un oso discuten; el oso puede vetar' },
   router: { name: 'Ruta y slippage', what: 'Tamaño, impacto en el precio y margen de la orden' },
   safety: { name: 'Seguridad', what: 'Informe de RugCheck: autoridades, holders, liquidez bloqueada, historial del creador' },
-  ind: { name: 'Indicadores', what: 'Velas de 1 min: RSI, medias, picos de volumen y distancia al máximo' },
+  ind: { name: 'Indicadores', what: 'Velas de 1 min: distancia a su media, RSI, picos de volumen y vuelta a la media' },
+  struct: { name: 'Estructura', what: 'Volumen real o inflado, presión compradora en 5 min, 1 h y 6 h, fase y edad' },
 };
-const AGENT_ORDER = ['safety', 'smarts', 'trends', 'ind', 'debate', 'router'];
+const AGENT_ORDER = ['safety', 'struct', 'smarts', 'trends', 'ind', 'debate', 'router'];
+const COUNCIL = ['safety', 'struct', 'smarts', 'trends', 'ind'];   // los que opinan (el debate los junta)
 
 // Números marcados por lib/bot.js («%+:12.5», «%:3», «$:15000») → texto en el idioma actual.
 function fmtVar(v) {
@@ -108,35 +110,35 @@ const KIND = {
   buy: ['Compra', 'k-buy'], sell: ['Venta', 'k-sell'], skip: ['Descarta', 'k-skip'], recap: ['Resumen', 'k-recap'],
   info: ['Aviso', 'k-sys'], start: ['Inicio', 'k-sys'], stop: ['Fin', 'k-sys'], halt: ['Freno', 'k-halt'],
 };
-function agentBlock(id, a) {
-  if (!a) return '';
-  const def = AGENTS[id];
-  let body = '';
-  if (id === 'debate') {
-    const li = (list) => (list?.length ? list.map((n) => `<li>${say(n)}</li>`).join('') : `<li class="muted">${tr('nada')}</li>`);
-    body = a.veto ? `<p class="veto">${tr('Veto')}: ${say(a.veto)}</p>` : '';
-    body += `<div class="pros"><b>${tr('A favor')}</b><ul>${li(a.bull)}</ul></div><div class="cons"><b>${tr('En contra')}</b><ul>${li(a.bear)}</ul></div>`;
-  } else {
-    body = a.veto && id !== 'debate' ? `<p class="veto">${tr('Veto')}: ${say(a.veto)}</p>` : '';
-    const notes = (a.notes || []).filter((n) => !a.veto || n.t !== a.veto.t);
-    body += notes.length ? `<ul>${notes.map((n) => `<li>${say(n)}</li>`).join('')}</ul>` : '';
-  }
-  return `<section class="agent ag-${id}">
-    <header><h4>${tr(def.name)}</h4>${id === 'router' ? `<span class="tag ${a.ok ? 'ok' : 'no'}">${tr(a.ok ? 'ruta lista' : 'sin ruta')}</span>` : scoreBar(a.score)}</header>
-    ${body}
-  </section>`;
+// Una decisión, de un vistazo: quién opina qué (una fila por agente), la discusión a favor y en contra,
+// la orden y, plegado, el repaso completo de sí / no. Sin tarjetas repetidas.
+function decisionPanel(l) {
+  const ag = l.agents || {};
+  const facts = (a) => (a?.notes || []).filter((n) => !a.veto || n.t !== a.veto.t).slice(0, 3).map((n) => say(n)).join('<span class="sep" aria-hidden="true"> · </span>');
+  const rows = COUNCIL.filter((k) => ag[k]).map((k) => {
+    const a = ag[k];
+    return `<li class="cr ${a.veto ? 'veto' : ''}"><span class="cr-n">${tr(AGENTS[k].name)}</span>${scoreBar(a.score)}<span class="cr-f">${a.veto ? `<b>${tr('Veto')}:</b> ${say(a.veto)}` : facts(a) || `<span class="muted">${tr('sin datos')}</span>`}</span></li>`;
+  }).join('');
+  const d = ag.debate;
+  const li = (list, n = 6) => (list?.length ? list.slice(0, n).map((x) => `<li>${say(x)}</li>`).join('') + (list.length > n ? `<li class="muted">${tr('y {n} más', { n: list.length - n })}</li>` : '') : `<li class="muted">${tr('nada')}</li>`);
+  const r = ag.router;
+  const addr = esc(l.addr || '');
+  return `<div class="dp">
+    <ul class="council">${rows}</ul>
+    ${d ? `<div class="debate2">${d.veto ? `<p class="veto">${tr('Veto')}: ${say(d.veto)}</p>` : ''}
+      <div class="pros"><h5>${tr('A favor')}</h5><ul>${li(d.bull)}</ul></div>
+      <div class="cons"><h5>${tr('En contra')}</h5><ul>${li(d.bear)}</ul></div></div>` : ''}
+    ${r ? `<p class="route ${r.ok ? 'ok' : 'no'}"><b>${tr(r.ok ? 'Orden' : 'Sin orden')}:</b> ${(r.notes || []).map((n) => say(n)).join(' · ')}</p>` : ''}
+    ${(ag.checks || []).length ? `<details class="ck-more"><summary>${tr('Repaso completo ({n} comprobaciones)', { n: ag.checks.length })}</summary>${checksBlock(l)}</details>` : ''}
+    ${addr ? `<p class="verify">${tr('Compruébalo tú')}: <a href="https://rugcheck.xyz/tokens/${addr}" target="_blank" rel="noopener">RugCheck</a> · <a href="https://solscan.io/token/${addr}" target="_blank" rel="noopener">Solscan</a> · <a href="https://dexscreener.com/solana/${addr}" target="_blank" rel="noopener">DexScreener</a> · <a href="https://trade.padre.gg/trade/solana/${addr}" target="_blank" rel="noopener">Padre</a></p>` : ''}
+  </div>`;
 }
 // Repaso de sí / no de la decisión y enlaces para comprobarlo tú.
 function checksBlock(l) {
   const list = l.agents?.checks || [];
   const mark = (ok) => (ok === true ? ['ok', '✓', 'sí'] : ok === false ? ['no', '✕', 'no'] : ['na', '–', 'sin datos']);
   const items = list.map((c) => { const [cls, ic, sr] = mark(c.ok); return `<li class="ck ${cls}"><i aria-hidden="true">${ic}</i><span class="sr">${tr(sr)}: </span>${say(c.n)}</li>`; }).join('');
-  const a = esc(l.addr || '');
-  return `<section class="agent ag-checks">
-    <header><h4>${tr('Repaso')}</h4></header>
-    ${items ? `<ul class="cklist">${items}</ul>` : ''}
-    ${a ? `<p class="verify">${tr('Compruébalo tú')}: <a href="https://rugcheck.xyz/tokens/${a}" target="_blank" rel="noopener">RugCheck</a> · <a href="https://solscan.io/token/${a}" target="_blank" rel="noopener">Solscan</a> · <a href="https://dexscreener.com/solana/${a}" target="_blank" rel="noopener">DexScreener</a> · <a href="https://trade.padre.gg/trade/solana/${a}" target="_blank" rel="noopener">Padre</a></p>` : ''}
-  </section>`;
+  return items ? `<ul class="cklist">${items}</ul>` : '';
 }
 function logRow(l, i) {
   const [label, cls] = KIND[l.kind] || KIND.info;
@@ -153,7 +155,7 @@ function logRow(l, i) {
   const isOpen = open.has(id);
   return `<li class="ev ${cls}">
     <button class="ev-row" data-act="toggle" data-id="${id}" aria-expanded="${isOpen}">${head}</button>
-    <div class="agents" ${isOpen ? '' : 'hidden'}>${AGENT_ORDER.map((k) => agentBlock(k, l.agents[k])).join('')}${checksBlock(l)}</div>
+    <div class="agents" ${isOpen ? '' : 'hidden'}>${decisionPanel(l)}</div>
   </li>`;
 }
 function stream(s) {
@@ -381,6 +383,32 @@ function moveInForm() {
     </form></details>`;
 }
 
+// Lo que separa tus ganadoras de tus perdedoras, sacado de tus propias operaciones (práctica incluida).
+const fmtFeat = (k, v) => {
+  if (!Number.isFinite(v)) return '—';
+  if (['r5', 'r1', 'liqMc'].includes(k)) return fmtPct(v * 100, 0);
+  if (['h1', 'm5'].includes(k)) return fmtPct(v, 0, { sign: true });
+  if (['turn', 'accel'].includes(k)) return `×${v.toFixed(1)}`;
+  if (k === 'avg' || k === 'mc') return fmtCompact(v, '$');
+  if (k === 'ageH') return v < 2 ? `${Math.round(v * 60)} min` : `${Math.round(v)} h`;
+  return v.toFixed(2);
+};
+function learnBlock() {
+  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const L = learnFromTrades(all);
+  if (!L.n) return '';
+  return `<section class="side-s learn">
+    <h3>${tr('Lo que funciona en tus operaciones')}</h3>
+    ${L.findings.length ? `<ul class="lf">${L.findings.map((f) => `<li>
+        <span class="lf-k">${tr(f.label)}</span>
+        <span class="lf-r"><span>${tr('más de {m}', { m: fmtFeat(f.key, f.med) })}</span><b class="num ${tone(f.hi.avg)}">${fmtPct(f.hi.avg, 1, { sign: true })}</b><small>${tr('{w} aciertos', { w: fmtPct(f.hi.win * 100, 0) })}</small></span>
+        <span class="lf-r"><span>${tr('hasta {m}', { m: fmtFeat(f.key, f.med) })}</span><b class="num ${tone(f.lo.avg)}">${fmtPct(f.lo.avg, 1, { sign: true })}</b><small>${tr('{w} aciertos', { w: fmtPct(f.lo.win * 100, 0) })}</small></span>
+      </li>`).join('')}</ul>
+      <p class="muted sm2">${tr('Media por operación tras comisiones, con {n} operaciones. Con menos de 50 puede ser casualidad: úsalo para ajustar filtros, no como verdad.', { n: L.n })}</p>`
+    : `<p class="muted sm2">${tr('Llevas {n} de {m} operaciones con datos. A partir de ahí verás qué tienen en común tus ganadoras.', { n: L.n, m: L.min })}</p>`}
+  </section>`;
+}
+
 // Avisos al móvil por Telegram: tu propio bot (gratis), solo para recibir los avisos de Blankfire.
 function phoneBlock() {
   const on = !!keys?.telegram;
@@ -550,7 +578,7 @@ function render() {
     ${s ? ledger(s) : ''}
     <main class="grid">
       <div class="main-col">${s ? stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
-      <aside class="side">${s ? positions(s) : ''}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${phoneBlock()}${limits(cfg, live)}</aside>
+      <aside class="side">${s ? positions(s) : ''}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${learnBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
     </main>`;
   for (const d of document.querySelectorAll('#app details[data-key]')) d.open = detailsOpen.has(d.dataset.key);
   document.title = `Blankfire · ${tr('Bot de práctica')}`;
