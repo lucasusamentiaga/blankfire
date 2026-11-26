@@ -20,13 +20,15 @@ const ROOT = path.resolve(HERE, '..');
 const EXT = path.join(ROOT, 'Fogueo');
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=').slice(1).join('=') || d;
 const has = (k) => process.argv.includes(`--${k}`);
-const OUT = path.resolve(arg('out', path.join(HERE, 'cola')));
+// Los vídeos se guardan en el disco D: (o donde diga BLANKFIRE_TIKTOK_DIR); si no hay D:, junto al proyecto.
+const OUT = path.resolve(arg('out', process.env.BLANKFIRE_TIKTOK_DIR || (fs.existsSync('D:\\') ? 'D:\\Blankfire TikTok' : path.join(HERE, 'cola'))));
 const W = 432, H = 768, DPR = 2.5;            // 1080x1920 de verdad, con la letra grande (como en el móvil)
 const FPS = 30;
 let FFMPEG = process.env.FFMPEG || 'ffmpeg';
 try { const m = await import('ffmpeg-static'); if (m.default && fs.existsSync(m.default)) FFMPEG = m.default; } catch { /* se usa el del sistema */ }
 const IDEAS = JSON.parse(fs.readFileSync(path.join(HERE, 'ideas.json'), 'utf8')).ideas;
-const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
+// Todo lo que pasa queda también en registro.txt, en la misma carpeta que los vídeos.
+const log = (...a) => { const l = `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ${a.join(' ')}`; console.log(l); try { fs.mkdirSync(OUT, { recursive: true }); fs.appendFileSync(path.join(OUT, 'registro.txt'), l + '\n'); } catch { /* */ } };
 
 // ---------- Datos de ejemplo (nunca tu cuenta ni dinero real) ----------
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -283,9 +285,9 @@ else if (arg('idea')) jobs = [[IDEAS.find((i) => i.id === arg('idea')), arg('lan
 else { const i = IDEAS[dayIndex % IDEAS.length]; jobs = [[i, 'es'], [i, 'en']]; }
 if (jobs.some(([i]) => !i)) { console.error('No existe esa idea. Mira ideas.json.'); process.exit(1); }
 let bad = 0;
-for (const [i, l] of jobs) { try { await makeOne(i, l); } catch (e) { bad++; console.error(`falló «${i.id}» (${l}): ${e.message}`); } }
-// Copia a OneDrive (si lo tienes) para tenerlos en el móvil.
-const odRoot = process.env.OneDrive || (fs.existsSync(path.join(os.homedir(), 'OneDrive')) ? path.join(os.homedir(), 'OneDrive') : '');
-const od = odRoot && path.join(odRoot, 'Blankfire TikTok');
-if (od && !has('no-onedrive')) { try { fs.mkdirSync(od, { recursive: true }); for (const f of fs.readdirSync(OUT)) if (f.startsWith(new Date().toISOString().slice(0, 10))) fs.copyFileSync(path.join(OUT, f), path.join(od, f)); } catch (e) { console.error('OneDrive:', e.message); } }
+for (const [i, l] of jobs) { try { await makeOne(i, l); } catch (e) { bad++; log(`falló «${i.id}» (${l}): ${e.message}`); } }
+
+
+
+
 process.exit(bad ? 1 : 0);

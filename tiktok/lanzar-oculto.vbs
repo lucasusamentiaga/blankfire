@@ -2,4 +2,4 @@
 Set sh = CreateObject("WScript.Shell")
 dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
 sh.CurrentDirectory = dir
-sh.Run "cmd /c node make.mjs --today >> cola\registro.txt 2>&1", 0, False
+sh.Run "node make.mjs --today", 0, False

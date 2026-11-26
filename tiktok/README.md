@@ -5,13 +5,13 @@ Cada día a las 08:30 se generan dos vídeos verticales (1080x1920, ~20 s): uno 
 - **Qué se ve:** la app de verdad (bot, comisiones o radar) con datos de ejemplo, marcada como «Demo · datos de ejemplo». Nunca se graba tu cuenta ni tu dinero.
 - **Textos:** gancho, 4 frases y cierre, con la tipografía de Blankfire. Las ideas están en `ideas.json` (rotan solas; añade más cuando quieras). Ninguna promete ganancias.
 - **Sonido:** sin música a propósito. La eliges en TikTok al publicar: es la forma legal de usar canciones de moda y además ayuda al alcance.
-- **Dónde quedan:** `tiktok/cola/` (y una copia en `OneDrive\Blankfire TikTok` para tenerlos en el móvil). Junto a cada vídeo, un `.txt` con la descripción y los hashtags.
+- **Dónde quedan:** `D:\Blankfire TikTok\` (nada en OneDrive ni en la carpeta del proyecto). Junto a cada vídeo, un `.txt` con la descripción y los hashtags, y un `registro.txt` con lo que ha pasado cada día.
 
 ## Publicar
 
-Nada se publica sin tu OK. Dos formas:
-1. Desde el móvil: abre el vídeo en OneDrive, compártelo a TikTok, elige música, pega la descripción del `.txt` y publica.
-2. Pídeselo a Claude («sube los vídeos de hoy»): te enseña cada vídeo, le dices OK y lo sube desde el navegador de la app de Claude (hay que iniciar sesión en TikTok ahí una vez).
+Nada se publica sin tu OK. Claude te avisa cada día, te enseña los vídeos y, cuando le das el OK, los sube él desde el navegador de la app de Claude (con tu sesión de TikTok iniciada allí una vez).
+
+
 
 ## A mano
 

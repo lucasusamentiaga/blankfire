@@ -8,7 +8,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const send = (msg) => new Promise((res) => chrome.runtime.sendMessage(msg, (r) => res(r || { ok: false, error: chrome.runtime.lastError?.message })));
 
-let store = null, filter = 'all', open = new Set(), busy = false, userSettings = DEFAULT_SETTINGS, advOpen = false;
+let store = null, filter = 'all', open = new Set(), busy = false, userSettings = DEFAULT_SETTINGS;
+const detailsOpen = new Set();   // desplegables abiertos: se respetan al repintar (el bot repinta cada pocos segundos)
 let money = null, bt = null, btBusy = false, keys = null, smoke = null;
 let real = null, realBackup = null, realBusy = false;
 const DESKTOP = !!globalThis.blankfireDesktop;   // dentro de la app de escritorio (sin Opera)
@@ -347,7 +348,7 @@ function realBlock() {
         <button class="link" data-act="realSellOne" data-addr="${esc(p.addr)}">${tr('Vender ya')}</button></li>`;
     }).join('')}</ul>` : ''}
     ${real.log.length ? `<p class="sub-h">${tr('Registro con dinero real')}</p><ul class="rlog">${real.log.slice().reverse().slice(0, 12).map((l) => `<li class="rl-${l.kind}"><span class="t num">${time(l.at)}</span><span class="kind">${tr(kindTxt[l.kind] || 'Aviso')}</span><span>${l.symbol ? `<b>${esc(l.symbol)}</b> ` : ''}${l.kind === 'sell' ? `<b class="num ${tone(l.pnl)}">${fmtSol(l.pnl, { sign: true })} SOL</b>` : l.kind === 'buy' || l.kind === 'withdraw' ? `${fmtSol(l.sol)} SOL` : ''} ${sayL(l)}${l.sig ? ` <a class="link" href="https://solscan.io/tx/${esc(l.sig)}" target="_blank" rel="noopener">${tr('ver')}</a>` : ''}</span></li>`).join('')}</ul>` : ''}
-    <details class="rmore"><summary>${tr('Retirar, cerrar y copia de seguridad')}</summary>
+    <details class="rmore" data-key="rmore"><summary>${tr('Retirar, cerrar y copia de seguridad')}</summary>
       <form class="cop" data-form="realWithdraw">
         <p class="sm2">${tr('Se retira siempre a tu Phantom')}: <code class="addr">${esc(shortA(real.withdrawTo))}</code></p>
         <div class="row2">${field('sol', 'Cantidad', '', { min: 0.001, max: 1000, step: 0.001, unit: 'SOL' })}
@@ -372,7 +373,7 @@ function realBlock() {
 }
 
 function moveInForm() {
-  return `<details class="rmore"><summary>${tr(DESKTOP ? '¿Ya la tenías en la extensión? Tráela' : '¿La tenías en la app de escritorio? Tráela')}</summary>
+  return `<details class="rmore" data-key="movein"><summary>${tr(DESKTOP ? '¿Ya la tenías en la extensión? Tráela' : '¿La tenías en la app de escritorio? Tráela')}</summary>
     <form class="cop" data-form="realMoveIn">
       <label class="fld"><span class="fl">${tr('Archivo de la wallet del bot')}</span><span class="fi"><input type="file" name="file" accept=".json,application/json"></span></label>
       <label class="fld"><span class="fl">${tr('Contraseña de esa wallet')}</span><span class="fi"><input type="password" name="pw" autocomplete="current-password"></span></label>
@@ -383,7 +384,7 @@ function moveInForm() {
 // Avisos al móvil por Telegram: tu propio bot (gratis), solo para recibir los avisos de Blankfire.
 function phoneBlock() {
   const on = !!keys?.telegram;
-  return `<details class="side-s adv tg" ${on ? '' : ''}><summary>${tr('Avisos al móvil')}<span class="muted">${tr(on ? 'Conectado' : 'Telegram, gratis')}</span></summary>
+  return `<details class="side-s adv tg" data-key="phone"><summary>${tr('Avisos al móvil')}<span class="muted">${tr(on ? 'Conectado' : 'Telegram, gratis')}</span></summary>
     ${on ? `<p class="hint">${tr('Te llegan a Telegram los mismos avisos que en el PC: stops, ventas pendientes, frenos y compras reales.')}</p>
       <div class="rbtns"><button class="btn small" data-act="tgTest">${tr('Mandar un aviso de prueba')}</button><button class="btn small ghost" data-act="tgOff">${tr('Desconectar')}</button></div>`
     : `<ol class="steps">
@@ -405,7 +406,7 @@ function field(name, label, value, { min, max, step = 1, unit = '', disabled = f
 }
 function limits(cfg, live) {
   const f = cfg.filters;
-  return `<details class="side-s adv" ${advOpen ? 'open' : ''}><summary>${tr('Ajustes avanzados')}<span class="muted">${tr(PACE_TXT[cfg.pace]?.[0] || 'Equilibrado')}</span></summary><form class="limits" data-form="cfg" novalidate>
+  return `<details class="side-s adv" data-key="adv"><summary>${tr('Ajustes avanzados')}<span class="muted">${tr(PACE_TXT[cfg.pace]?.[0] || 'Equilibrado')}</span></summary><form class="limits" data-form="cfg" novalidate>
     <p class="hint">${tr('Elegir un ritmo ya los ajusta todos. Toca esto solo si sabes lo que cambias.')}</p>
     <label class="chk"><input type="checkbox" name="padreCosts" ${cfg.costModel === 'padre' ? 'checked' : ''}> ${tr('Simular con las comisiones de mi Padre (en vez de las de la wallet del bot)')}</label>
     ${live ? field('budgetSol', 'Saldo de la sesión', cfg.budgetSol, { min: 0.1, max: 1000, step: 0.1, unit: 'SOL', disabled: true, note: 'Fijo hasta que termine la sesión.' }) : ''}
@@ -429,7 +430,7 @@ function limits(cfg, live) {
       ${field('maxCostPct', 'Coste máximo ida y vuelta', cfg.maxCostPct, { min: 2, max: 15, step: 0.5, unit: '%' })}
       ${field('maxImpactPct', 'Impacto máximo', cfg.maxImpactPct, { min: 0.5, max: 10, step: 0.5, unit: '%' })}
     </div>
-    <details class="filters">
+    <details class="filters" data-key="restr">
       <summary>${tr('Restricciones: cuándo no compra')}</summary>
       <div class="row2">
         ${field('maxLossStreak', 'Pérdidas seguidas', cfg.maxLossStreak, { min: 0, max: 10, unit: 'y descansa', note: '0 = nunca descansa' })}
@@ -439,7 +440,7 @@ function limits(cfg, live) {
       <label class="chk"><input type="checkbox" name="avoidBadHours" ${cfg.avoidBadHours ? 'checked' : ''}> ${tr('No comprar en las horas en que el bot pierde de forma clara')}</label>
       <p class="muted">${tr('Una hora cuenta como mala con al menos 4 operaciones, saldo negativo y menos de un 35 % de aciertos (sumando sesiones anteriores).')}</p>
     </details>
-    <details class="filters">
+    <details class="filters" data-key="filters">
       <summary>${tr('Filtros para saltarse monedas')}</summary>
       <div class="row2">
         ${field('f.minLiqUsd', 'Liquidez mínima', f.minLiqUsd, { min: 0, max: 1e8, step: 1000, unit: 'USD' })}
@@ -528,7 +529,7 @@ function intro(cfg, past) {
     </form>
     <h3>${tr('Ten cuidado con')}</h3>
     <ul class="care">${care.map((c) => `<li>${tr(c)}</li>`).join('')}</ul>
-    <details class="how"><summary>${tr('Cómo decide, paso a paso')}</summary>
+    <details class="how" data-key="how"><summary>${tr('Cómo decide, paso a paso')}</summary>
       <ol class="flow">${steps.map(([n, w]) => `<li><b>${tr(n)}</b><span>${tr(w)}</span></li>`).join('')}</ol>
     </details>
     ${past?.length ? `<h3>${tr('Sesiones anteriores')}</h3><ul class="past">${past.slice(0, 6).map((p) => `<li><span>${day(p.startedAt)}</span><span class="num">${fmtSol(p.budgetSol)} → ${fmtSol(p.balance)} SOL</span><span class="num ${tone(p.balance - p.budgetSol)}">${fmtPct((p.balance / p.budgetSol - 1) * 100, 1, { sign: true })}</span><span>${tr(p.trades === 1 ? '1 operación' : '{n} operaciones', { n: p.trades })}</span></li>`).join('')}</ul>` : ''}
@@ -551,6 +552,7 @@ function render() {
       <div class="main-col">${s ? stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
       <aside class="side">${s ? positions(s) : ''}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${phoneBlock()}${limits(cfg, live)}</aside>
     </main>`;
+  for (const d of document.querySelectorAll('#app details[data-key]')) d.open = detailsOpen.has(d.dataset.key);
   document.title = `Blankfire · ${tr('Bot de práctica')}`;
 }
 
@@ -713,7 +715,7 @@ document.addEventListener('change', async (e) => {
   const budget = Number($('input[name="budgetSol"][form="startForm"]')?.value);
   await act('botConfig', { config: { pace: e.target.value, usePace: true, ...(budget > 0 ? { budgetSol: budget } : {}) } });
 });
-document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('adv')) advOpen = e.target.open; }, true);
+document.addEventListener('toggle', (e) => { const k = e.target.dataset?.key; if (k) (e.target.open ? detailsOpen.add(k) : detailsOpen.delete(k)); }, true);
 document.addEventListener('focusout', () => setTimeout(() => { if (!$('#app').contains(document.activeElement) || !document.activeElement?.form) render(); }, 0));
 
 async function realAct(type, extra = {}) {
