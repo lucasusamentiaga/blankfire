@@ -119,7 +119,16 @@ await pg.click('[data-act="stop"]'); await pg.waitForTimeout(1200);
 b = await store();
 ok(b.session.status === 'stopped' && b.session.recaps.at(-1)?.final && Object.keys(b.session.positions).length === 0, 'al terminar cierra todo y deja un resumen final');
 ok((await pg.locator('.recap').count()) >= 1 && /operaci/.test(await pg.locator('.recap').first().innerText()), 'el resumen se ve en la columna lateral');
-const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => a.map((x) => x.name)));
+// Los desplegables se quedan como los dejas aunque la ventana se repinte (y abrir uno no abre otro).
+await pg.locator('details[data-key="phone"] > summary').click(); await pg.waitForTimeout(200);
+const sendP = (m) => pg.evaluate((m) => new Promise((r) => chrome.runtime.sendMessage(m, r)), m);
+await sendP({ type: 'botConfig', config: { cooldownMin: 31 } }); await pg.waitForTimeout(500);
+ok(await pg.locator('details[data-key="phone"]').evaluate((d) => d.open) && !(await pg.locator('details[data-key="adv"]').evaluate((d) => d.open)), 'Avisos al móvil sigue abierto tras repintar, y Ajustes avanzados sigue cerrado');
+await pg.locator('details[data-key="adv"] > summary').click(); await pg.waitForTimeout(150);
+await pg.locator('details[data-key="phone"] > summary').click(); await pg.waitForTimeout(150);
+await sendP({ type: 'botConfig', config: { cooldownMin: 30 } }); await pg.waitForTimeout(500);
+ok(await pg.locator('details[data-key="adv"]').evaluate((d) => d.open) && !(await pg.locator('details[data-key="phone"]').evaluate((d) => d.open)), 'Ajustes avanzados abierto y Avisos cerrado se mantienen tras repintar');
+await pg.locator('details[data-key="adv"] > summary').click(); await pg.waitForTimeout(150);const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => a.map((x) => x.name)));
 ok(!alarms.includes('blankfire-bot'), 'sin sesión no queda ninguna alarma del bot');
 
 // Nada se sale de su sitio (escritorio y estrecho) y en inglés no quedan restos en español.

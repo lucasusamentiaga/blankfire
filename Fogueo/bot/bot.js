@@ -715,7 +715,9 @@ document.addEventListener('change', async (e) => {
   const budget = Number($('input[name="budgetSol"][form="startForm"]')?.value);
   await act('botConfig', { config: { pace: e.target.value, usePace: true, ...(budget > 0 ? { budgetSol: budget } : {}) } });
 });
-document.addEventListener('toggle', (e) => { const k = e.target.dataset?.key; if (k) (e.target.open ? detailsOpen.add(k) : detailsOpen.delete(k)); }, true);
+// Se apunta al hacer clic (al momento): el evento «toggle» llega después y, si la ventana se repinta
+// justo entre medias (pasa a menudo con el bot en marcha), se perdía y el desplegable se cerraba solo.
+document.addEventListener('click', (e) => { const sm = e.target.closest?.('details[data-key] > summary'); if (!sm) return; const d = sm.parentElement; d.open ? detailsOpen.delete(d.dataset.key) : detailsOpen.add(d.dataset.key); }, true);
 document.addEventListener('focusout', () => setTimeout(() => { if (!$('#app').contains(document.activeElement) || !document.activeElement?.form) render(); }, 0));
 
 async function realAct(type, extra = {}) {
