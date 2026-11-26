@@ -57,6 +57,7 @@ export function applyPace(cfg, pace) {
   const { scanSec, watchSec, ...rest } = p;
   return { ...cfg, ...rest, pace: PACES[pace] ? pace : 'balanced' };
 }
+import { creatorLevel } from './creator.js';
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
 const note = (t, v) => (v ? { t, v } : { t });
@@ -340,6 +341,24 @@ export function safetyAgent(rep, { need = true } = {}) {
     if (lp >= 90) { bullW.push([0.1, note('liquidez bloqueada o quemada ({p})', { p: pctAbs(lp) })]); checks.push({ ok: true, n: note('liquidez bloqueada o quemada ({p})', { p: pctAbs(lp) }) }); }
     else if (lp < 50 && !seen.has('la liquidez no está bloqueada: la pueden retirar')) { const n = note('solo {p} de la liquidez está bloqueada', { p: pctAbs(lp) }); bearW.push([0.3, n]); checks.push({ ok: false, n }); }
   }
+  // Historial del creador: muchas monedas muertas = lanza y abandona (el rug de manual).
+  const ch = rep.creatorHist;
+  if (ch && ch.total > 0) {
+    const lv = creatorLevel(ch);
+    const n = note('el creador ha lanzado {t} monedas antes: {d} muertas', { t: ch.total, d: ch.dead });
+    if (lv === 'bad') { veto = veto || note('el creador ya dejó morir {d} monedas: lanza y abandona (rug de manual)', { d: ch.dead }); checks.push({ ok: false, n }); }
+    else if (lv === 'warn') { bearW.push([0.3, ch.young >= 3 ? note('el creador ha sacado {y} monedas en las últimas 6 h', { y: ch.young }) : n]); checks.push({ ok: false, n }); }
+    else if (ch.alive > 0) { bullW.push([0.1, note('el creador tiene otra moneda que sigue viva')]); checks.push({ ok: true, n }); }
+    else checks.push({ ok: true, n });
+  } else if (ch) checks.push({ ok: true, n: note('primera moneda de este creador') });
+  if (Number.isFinite(rep.top10Pct) && rep.top10Pct > 0) {
+    const n = note('las 10 mayores wallets tienen {p}', { p: pctAbs(rep.top10Pct, 0) });
+    if (rep.top10Pct > 80) { veto = veto || n; checks.push({ ok: false, n }); }
+    else if (rep.top10Pct > 50) { bearW.push([0.3, n]); checks.push({ ok: false, n }); }
+    else checks.push({ ok: true, n });
+  }
+  if (rep.insiders >= 5) { const n = note('{n} wallets conectadas entre sí (insiders)', { n: rep.insiders }); bearW.push([rep.insiders >= 15 ? 0.3 : 0.15, n]); checks.push({ ok: false, n }); }
+  if (Number.isFinite(rep.holders) && rep.holders > 0 && rep.holders < 100) { const n = note('solo {n} holders', { n: rep.holders }); bearW.push([0.1, n]); checks.push({ ok: false, n }); }
   if (!rep.risks.some((r) => /mint authority/i.test(r?.name || ''))) checks.unshift({ ok: true, n: note('nadie puede fabricar más tokens') });
   if (!rep.risks.some((r) => /freeze authority/i.test(r?.name || ''))) checks.unshift({ ok: true, n: note('nadie puede congelar tus tokens') });
   if (!rep.risks.length) bullW.push([0.2, note('RugCheck no ve ningún riesgo')]);
@@ -349,6 +368,7 @@ export function safetyAgent(rep, { need = true } = {}) {
   if (sc != null) facts.push(note('riesgo según RugCheck: {s}/100', { s: Math.round(sc) }));
   facts.push(note(rep.risks.length ? (rep.risks.length === 1 ? '1 aviso' : '{n} avisos') : 'sin avisos', { n: rep.risks.length }));
   if (lp != null) facts.push(note('liquidez bloqueada: {p}', { p: pctAbs(lp) }));
+  if (ch && ch.total > 0) facts.push(note('creador: {d} de {t} monedas muertas', { d: ch.dead, t: ch.total }));
   return { id: 'safety', score, veto, bullW, bearW, checks, notes: facts };
 }
 

@@ -3,6 +3,7 @@
 // Los umbrales son orientativos: sirven para practicar a filtrar, no garantizan nada.
 import { tr, getLang } from './i18n.js';
 import { shieldScore, parseCount } from './shield.js';
+import { creatorLevel } from './creator.js';
 
 // ---------- Umbrales ----------
 // Cada criterio: hasta `ok` → bien; hasta `warn` → ojo; por encima → peligro.
@@ -184,6 +185,8 @@ export function screenToken(facts = {}, { rigor = 'normal' } = {}) {
   if (num(f.fresh) != null) { const lim = scale(BASE.fresh, rigor); add('fresh', num(f.fresh), grade(num(f.fresh), lim), { lim }); }
   // Dev en serie: crea decenas de monedas y abandona todas.
   if (num(f.devTokens) != null) { const lim = scale(BASE.devTokens, rigor); add('devTokens', num(f.devTokens), grade(num(f.devTokens), lim), { lim }); }
+  // Monedas muertas del mismo creador (RugCheck): muchas = lanza y abandona, el rug de manual.
+  if (f.creator && f.creator.total > 0) add('devDead', f.creator.dead, creatorLevel(f.creator), { total: f.creator.total, young: f.creator.young, alive: f.creator.alive });
   // Pocos holders para tanto market cap = precio inflado entre pocas manos.
   {
     const h = num(f.holders), mc = num(f.mcUsd);
@@ -227,7 +230,7 @@ export const VERDICT = {
 };
 
 export function checkName(id) {
-  return tr({ top10: 'Top 10 holders', dev: 'Dev', snipers: 'Snipers dentro', insiders: 'Insiders', bundles: 'Bundles', liq: 'Liquidez', auth: 'Autoridades', fresh: 'Wallets nuevas', devTokens: 'Monedas del dev', holders: 'Holders', copies: 'Copias', chart: 'Gráfico' }[id] || id);
+  return tr({ top10: 'Top 10 holders', dev: 'Dev', snipers: 'Snipers dentro', insiders: 'Insiders', bundles: 'Bundles', liq: 'Liquidez', auth: 'Autoridades', fresh: 'Wallets nuevas', devTokens: 'Monedas del dev', devDead: 'Monedas muertas del dev', holders: 'Holders', copies: 'Copias', chart: 'Gráfico' }[id] || id);
 }
 
 export function checkShort(c) {
@@ -243,6 +246,7 @@ export function checkShort(c) {
     case 'auth': return c.mint ? tr('puede crear más tokens') : c.freeze ? tr('puede congelar wallets') : tr('autoridades revocadas');
     case 'fresh': return tr('wallets nuevas {v}', { v: p(c.value) });
     case 'devTokens': return tr('el dev creó {n} monedas', { n: c.value });
+    case 'devDead': return tr('{d} de {t} monedas del dev muertas', { d: c.value, t: c.total });
     case 'holders': return tr('solo {n} holders', { n: c.value });
     case 'copies': return c.copy?.kind === 'famous' ? tr('copia de ${s}', { s: c.copy.top?.symbol || '?' }) : c.copy?.kind === 'swarm' ? tr('{n} copias hoy', { n: c.copy.today }) : c.copy?.kind === 'twin' ? tr('nombre copiado') : '';
     case 'chart': { const s0 = (c.chart?.signals || []).find((x) => x.level === c.level) || {}; return s0.id === 'rugCandle' ? tr('vela de {v}', { v: p(s0.pct) }) : s0.id === 'pumpDump' ? tr('pump & dump') : s0.id === 'dumped' ? tr('{v} desde el máximo', { v: p(s0.pct) }) : s0.id === 'botVolume' ? tr('volumen de bots') : ''; }
@@ -253,6 +257,7 @@ export function checkShort(c) {
 export function checkValue(c) {
   if (c.id === 'auth') return c.mint || c.freeze ? tr('Activas') : tr('Revocadas');
   if (c.id === 'liq') return c.curve ? tr('Curva') : c.value == null ? '—' : money(c.value);
+  if (c.id === 'devDead') return `${c.value} / ${c.total}`;
   if (c.id === 'devTokens' || c.id === 'holders') return c.value == null ? '—' : new Intl.NumberFormat(getLang() === 'en' ? 'en-US' : 'es-ES').format(c.value);
   if (c.id === 'copies') { const k = c.copy?.kind; return k === 'famous' ? tr('Copia') : k === 'swarm' ? tr('{n} hoy', { n: c.copy.today }) : k === 'twin' ? tr('Repetida') : k === 'leader' ? tr('La mejor') : c.copy?.total ? tr('{n} parecidas', { n: c.copy.total }) : tr('Única'); }
   if (c.id === 'chart') {
@@ -281,6 +286,7 @@ export function checkWhy(c) {
     case 'auth': return tr('Si el creador conserva la autoridad de «mint» puede fabricar tokens nuevos, y con la de «freeze» puede congelar tu wallet para que no vendas.');
     case 'fresh': return tr('Lo que tienen wallets recién creadas, la huella típica de una sola persona con muchas cuentas (lo que verías en el bubble map). Por encima del {warn} es peligroso; lo sano es menos del {ok}.', { ok: p(L.ok ?? 15), warn: p(L.warn ?? 35) });
     case 'devTokens': return tr('Monedas que ha creado esta misma wallet. Un dev que lanza decenas suele abandonarlas todas en minutos: con {warn} o más, mejor no confiar.', { warn: (L.warn ?? 19) + 1 });
+    case 'devDead': return tr('De las monedas que ha lanzado antes este creador, cuántas valen ya menos de $10K (muertas). Con 2 o más, cuidado; con 5 o más es el rug de manual: lanza, vende y abandona. Dato de RugCheck.');
     case 'holders': return tr('Gente distinta que tiene la moneda. Con muy pocos holders para este market cap ({k} por cada $1K), el precio está en pocas manos y puede estar inflado.', { k: (Math.round((c.perK || 0) * 100) / 100).toString().replace('.', getLang() === 'en' ? '.' : ',') });
     case 'copies': {
       const k = c.copy?.kind, t = c.copy?.top;

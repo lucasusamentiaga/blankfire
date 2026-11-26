@@ -14,6 +14,7 @@ import {
   costSettings, paceTimes, applyPace,
   structureAgent, featuresOf,
 } from './lib/bot.js';
+import { creatorHistory } from './lib/creator.js';
 import { comparePaces } from './lib/backtest.js';
 import { themes, snapshotOf, whaleTape, recentBuys, parseSwaps } from './lib/radar.js';
 import { newKeypair, keypairFromSecret, signTransaction, transferTx, closeAccountTx, TOKEN_PROGRAMS, b58encode, b58decode, b64encode, b64decode, isAddress } from './lib/solana.js';
@@ -794,8 +795,8 @@ async function shieldFor({ mint, name, symbol, createdAt, mcUsd }) {
     const rows = o?.data?.attributes?.ohlcv_list || [];
     return { ...analyzeChart(rows), ind: indicators(rows) };
   })();
-  const [copies, chart] = await Promise.all([copiesP.catch(() => null), chartP.catch(() => null)]);
-  const data = { copies, chart, at: Date.now() };
+  const [copies, chart, rc] = await Promise.all([copiesP.catch(() => null), chartP.catch(() => null), rugcheckFor(mint).catch(() => null)]);
+  const data = { copies, chart, creator: rc?.creatorHist || null, at: Date.now() };
   shieldCache.set(mint, { at: Date.now(), data });
   if (shieldCache.size > 200) shieldCache.delete(shieldCache.keys().next().value);
   return data;
@@ -811,11 +812,23 @@ async function rugcheckFor(mint) {
   while (rcHits.length && now - rcHits[0] > 60e3) rcHits.shift();
   if (rcHits.length >= 12) return null;   // sin cupo este minuto: se vuelve a mirar en la siguiente búsqueda
   rcHits.push(now);
-  const r = await fetch(`${RC}/tokens/${encodeURIComponent(mint)}/report/summary`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }).catch(() => null);
+  // Informe completo (~10 KB): además de los riesgos trae el historial del creador, insiders y holders.
+  const r = await fetch(`${RC}/tokens/${encodeURIComponent(mint)}/report`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) }).catch(() => null);
   if (!r?.ok) return null;
-  const j = await r.json().catch(() => null);
+  const txt = await r.text().catch(() => '');
+  if (!txt || txt.length > 3e6) return null;
+  let j = null; try { j = JSON.parse(txt); } catch { return null; }
   if (!j || !Array.isArray(j.risks)) return null;
-  const data = { risks: j.risks.slice(0, 30).map((x) => ({ name: String(x?.name || '').slice(0, 80), value: String(x?.value || '').slice(0, 20), level: String(x?.level || '').slice(0, 10) })), score_normalised: Number(j.score_normalised), lpLockedPct: Number(j.lpLockedPct) };
+  // Top 10 sin contar pools ni cuentas conocidas (la liquidez no es «una ballena»).
+  const known = j.knownAccounts && typeof j.knownAccounts === 'object' ? j.knownAccounts : {};
+  const holders = (Array.isArray(j.topHolders) ? j.topHolders : []).filter((h) => !known[h?.owner] && !known[h?.address]);
+  const top10 = holders.slice(0, 10).reduce((a, h) => a + (Number(h?.pct) || 0), 0);
+  const lp = Math.max(0, ...(Array.isArray(j.markets) ? j.markets : []).map((m) => Number(m?.lp?.lpLockedPct) || 0));
+  const data = {
+    risks: j.risks.slice(0, 30).map((x) => ({ name: String(x?.name || '').slice(0, 80), value: String(x?.value || '').slice(0, 20), level: String(x?.level || '').slice(0, 10) })),
+    score_normalised: Number(j.score_normalised), lpLockedPct: Number.isFinite(Number(j.lpLockedPct)) ? Number(j.lpLockedPct) : lp,
+    creatorHist: creatorHistory(j, mint), insiders: Number(j.graphInsidersDetected) || 0, holders: Number(j.totalHolders) || null, top10Pct: holders.length ? top10 : null,
+  };
   rcCache.set(mint, { at: Date.now(), data });
   if (rcCache.size > 300) rcCache.delete(rcCache.keys().next().value);
   return data;

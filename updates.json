@@ -3,6 +3,17 @@
     "ai": false
   },
   "releases": {
+    "1.27.0": {
+      "date": "2026-11-26",
+      "es": [
+        "Historial del creador: el bot y el panel de Padre miran cuántas monedas ha lanzado antes el creador y cuántas han muerto. 5 o más muertas = rug de manual: el bot no entra y el panel dice Evitar",
+        "El bot también mira cuánto tienen las 10 mayores wallets (sin contar la liquidez), cuántas wallets están conectadas entre sí y cuántos holders hay"
+      ],
+      "en": [
+        "Creator history: the bot and the Padre panel check how many coins the creator launched before and how many died. 5 or more dead = textbook rug: the bot skips it and the panel says Avoid",
+        "The bot also checks how much the top 10 wallets hold (excluding liquidity), how many wallets are linked and how many holders there are"
+      ]
+    },
     "1.26.0": {
       "date": "2026-11-26",
       "es": [
@@ -251,8 +262,12 @@
     },
     "1.16.1": {
       "date": "2026-11-19",
-      "es": ["Las etiquetas Bien / Ojo / Evitar de Trenches ya no quedan tapadas por el botón de compra rápida de Padre"],
-      "en": ["Trenches Good / Care / Avoid labels are no longer hidden behind Padre's quick-buy button"]
+      "es": [
+        "Las etiquetas Bien / Ojo / Evitar de Trenches ya no quedan tapadas por el botón de compra rápida de Padre"
+      ],
+      "en": [
+        "Trenches Good / Care / Avoid labels are no longer hidden behind Padre's quick-buy button"
+      ]
     },
     "1.16.0": {
       "date": "2026-11-18",

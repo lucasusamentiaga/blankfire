@@ -23,6 +23,25 @@ s = safetyAgent({ risks: [R('Algo nuevo raro', 'danger')], score_normalised: 10 
 ok(!s.veto && s.bearW[0][0] === 0.3, 'riesgo desconocido «danger»: pesa en contra sin vetar');
 ok(safetyAgent({ risks: [R('Mint Authority still enabled', 'danger'), R('Mint Authority still enabled', 'danger')] }).checks.filter((c) => !c.ok).length === 1, 'riesgos repetidos no se cuentan dos veces');
 
+// --- Historial del creador (rug de manual) y reparto de holders
+const { creatorHistory, creatorLevel } = await import('../Fogueo/lib/creator.js');
+const NOWC = Date.UTC(2026, 10, 26, 12);
+const mk2 = (mc, hoursAgo, i) => ({ mint: 'M' + i, marketCap: mc, createdAt: new Date(NOWC - hoursAgo * 3600e3).toISOString() });
+const serial = creatorHistory({ creator: 'C1', creatorTokens: [mk2(3000, 30, 1), mk2(2500, 50, 2), mk2(4000, 70, 3), mk2(1800, 90, 4), mk2(6000, 120, 5), mk2(2e6, 200, 6), mk2(5000, 2, 7)] }, 'THIS', NOWC);
+ok(serial.total === 7 && serial.dead === 5 && serial.alive === 1 && serial.young === 1 && creatorLevel(serial) === 'bad', 'cuenta bien: 5 muertas, 1 viva, 1 recién sacada (esa no cuenta como muerta)');
+ok(creatorHistory({ creatorTokens: [mk2(3000, 30, 'THIS')] }, 'MTHIS', NOWC).total === 0, 'la propia moneda no cuenta en su historial');
+ok(creatorLevel(creatorHistory({ creatorTokens: [mk2(3000, 30, 1), mk2(3000, 40, 2)] }, 'X', NOWC)) === 'warn', 'dos muertas: cuidado');
+ok(creatorLevel(creatorHistory({ creatorTokens: [] }, 'X', NOWC)) === 'ok' && creatorHistory(null, 'X') === null, 'sin historial: bien; sin informe: sin dato');
+const sSerial = safetyAgent({ risks: [], score_normalised: 5, lpLockedPct: 100, creatorHist: serial });
+ok(!!sSerial.veto && /rug de manual/.test(sSerial.veto.t), 'el bot veta a un creador que ya dejó morir 5 monedas');
+const sTop = safetyAgent({ risks: [], score_normalised: 5, lpLockedPct: 100, top10Pct: 85 });
+ok(!!sTop.veto, 'las 10 mayores con el 85 %: veta');
+const sIns = safetyAgent({ risks: [], score_normalised: 5, lpLockedPct: 100, insiders: 20, holders: 40 });
+ok(!sIns.veto && sIns.bearW.length >= 2, 'muchos insiders y pocos holders: en contra, sin vetar');
+const { screenToken } = await import('../Fogueo/lib/screen.js');
+const sc = screenToken({ top10: 20, creator: serial });
+ok(sc.checks.some((c) => c.id === 'devDead' && c.level === 'bad') && sc.verdict === 'avoid', 'el panel de Padre marca «Monedas muertas del dev» y dice Evitar');
+
 // --- Indicadores
 ok(rsi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) === 100, 'RSI de una subida limpia = 100');
 ok(rsi([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]) === 50, 'RSI plano = 50');

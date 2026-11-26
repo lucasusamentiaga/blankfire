@@ -876,7 +876,7 @@ class Panel {
       { curve, mcUsd: q.marketCapUsd, liqUsd: curve ? null : q.liquidityUsd },
       this.pageFacts.f,
       cachedFacts(mint),
-      { copies: sh?.copies || null, chart: sh?.chart || null },
+      { copies: sh?.copies || null, chart: sh?.chart || null, creator: sh?.creator || null },
     );
   }
 
