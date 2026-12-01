@@ -1878,4 +1878,5 @@ export const EN = {
   "{n} wallets conectadas entre sí (insiders)": "{n} linked wallets (insiders)",
   "creador: {d} de {t} monedas muertas": "creator: {d} of {t} coins dead",
   "Escribe un saldo entre 0,05 y 1000 SOL (por ejemplo 0,25).": "Enter a balance between 0.05 and 1000 SOL (for example 0.25).",
+  "Demasiados intentos. Espera {s} s y vuelve a probar.": "Too many attempts. Wait {s} s and try again.",
 };

@@ -45,9 +45,21 @@ function ensureShortcuts() {
   }
 }
 
+// Lo que las ventanas pueden ver del almacén. Claves de API, token de Telegram y wallet cifrada nunca salen del motor.
+const PAGE_KEYS = new Set(['blankfireBot', 'blankfireUpdate', 'fogueo']);
+const pageSafe = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => PAGE_KEYS.has(k)));
 function broadcast(channel, payload) {
+  if (channel === 'storage-changed') {
+    const changes = pageSafe(payload?.changes);
+    // De la wallet real solo se avisa de que cambió (la ventana pide el estado al motor), sin su contenido.
+    if (payload?.changes?.blankfireReal) changes.blankfireReal = {};
+    if (!Object.keys(changes).length) return;
+    payload = { ...payload, changes };
+  }
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
 }
+// Solo contestan las páginas de Blankfire (nunca una web externa que se colara en una ventana).
+const fromApp = (e) => String(e.senderFrame?.url || '').startsWith(BASE);
 
 function notify(id, opts, onClick) {
   if (!Notification.isSupported()) return;
@@ -197,11 +209,11 @@ app.whenReady().then(async () => {
     const res = await net.fetch(pathToFileURL(file).href);
     return new Response(res.body, { status: res.status, headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream', 'content-security-policy': CSP } });
   });
-  ipcMain.handle('bf:msg', (e, msg) => engine.dispatch(msg, { id: 'blankfire-desktop', url: e.senderFrame?.url || '' }));
-  ipcMain.handle('bf:storage', (e, op, area, arg) => {
-    if (!['local', 'session'].includes(area) || area === 'session') return null;   // la sesión (clave abierta) nunca sale del motor
-    if (op === 'get') return engine.chrome.storage.local.get(arg);
-    return null;   // las ventanas no escriben directamente: todo pasa por el motor
+  ipcMain.handle('bf:msg', (e, msg) => (fromApp(e) ? engine.dispatch(msg, { id: 'blankfire-desktop', url: e.senderFrame.url }) : { ok: false, error: 'origen no permitido' }));
+  ipcMain.handle('bf:storage', async (e, op, area, arg) => {
+    if (!fromApp(e) || area !== 'local' || op !== 'get') return null;   // la sesión (clave abierta) nunca sale; las ventanas no escriben
+    const want = arg == null ? [...PAGE_KEYS] : (Array.isArray(arg) ? arg : typeof arg === 'string' ? [arg] : Object.keys(arg)).filter((k) => PAGE_KEYS.has(k));
+    return want.length ? pageSafe(await engine.chrome.storage.local.get(want)) : {};
   });
   await startEngine();
   tray = new Tray(trayIcon());

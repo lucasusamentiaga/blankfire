@@ -3,6 +3,19 @@
     "ai": false
   },
   "releases": {
+    "1.27.2": {
+      "date": "2026-12-01",
+      "es": [
+        "Seguridad: tras 5 contraseñas malas seguidas de la wallet del bot hay que esperar (30 s, luego más), contra quien intente adivinarla",
+        "Seguridad en la app de escritorio: las ventanas ya no pueden leer tus claves de API, el token de Telegram ni la wallet cifrada, y solo las páginas de Blankfire pueden hablar con el motor",
+        "Probado contra monedas con nombres trampa (con código escondido): no se ejecuta nada en el bot, el radar ni el panel de Padre"
+      ],
+      "en": [
+        "Security: after 5 wrong bot-wallet passwords in a row you have to wait (30 s, then longer), against anyone trying to guess it",
+        "Desktop app security: windows can no longer read your API keys, Telegram token or the encrypted wallet, and only Blankfire pages can talk to the engine",
+        "Tested against coins with booby-trapped names (hidden code): nothing runs in the bot, radar or Padre panel"
+      ]
+    },
     "1.27.1": {
       "date": "2026-12-01",
       "es": [

@@ -136,6 +136,12 @@ rs = (await send({ type: 'realState' })).data;
 ok(!rs.unlocked, 'cerrar la wallet borra la clave de la memoria');
 ok(!(await send({ type: 'realUnlock', password: 'otra-clave-1' })).ok, 'abrir con otra contraseña, no');
 ok((await send({ type: 'realUnlock', password: PW })).data.unlocked, 'con la buena, sí');
+// Freno a quien prueba contraseñas: al 5.º fallo seguido hay que esperar (aunque luego acierte).
+let lastErr = '';
+for (let i = 0; i < 5; i++) lastErr = (await send({ type: 'realUnlock', password: 'mala-clave-' + i })).error || '';
+const blocked = await send({ type: 'realUnlock', password: PW });
+ok(!blocked.ok && /Demasiados intentos/.test(blocked.error), 'tras 5 contraseñas malas seguidas, espera obligatoria: ' + (blocked.error || lastErr));
+await sw.evaluate(() => globalThis.__bfPwReset?.());
 // Límites acotados
 const cfg = (await send({ type: 'realConfig', config: { maxSol: 50, maxPerDay: 0 } })).data.config;
 ok(cfg.maxSol === 2 && cfg.maxPerDay === 1, 'límites acotados (máximo 2 SOL por compra)');

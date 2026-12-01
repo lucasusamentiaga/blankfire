@@ -18,7 +18,7 @@ import { creatorHistory } from './lib/creator.js';
 import { comparePaces } from './lib/backtest.js';
 import { themes, snapshotOf, whaleTape, recentBuys, parseSwaps } from './lib/radar.js';
 import { newKeypair, keypairFromSecret, signTransaction, transferTx, closeAccountTx, TOKEN_PROGRAMS, b58encode, b58decode, b64encode, b64decode, isAddress } from './lib/solana.js';
-import { seal, open as openVault, passwordProblem } from './lib/vault.js';
+import { seal, open as openVaultRaw, passwordProblem } from './lib/vault.js';
 import { RAW, cmpVer, installedVersion, readUpdate, patchUpdate } from './lib/update.js';
 import { PRO_KEY, LS_API, REVALIDATE_MS, isPro, proSelling, licenseMatches, PRO_CONFIG, maskKey, SUPPORT } from './lib/pro.js';
 import { buildSeries, tradeFacts, tradeFlags, tradeContext, candleWindow } from './lib/review.js';
@@ -832,6 +832,23 @@ async function rugcheckFor(mint) {
   rcCache.set(mint, { at: Date.now(), data });
   if (rcCache.size > 300) rcCache.delete(rcCache.keys().next().value);
   return data;
+}
+
+// Freno contra quien pruebe contraseñas una tras otra: tras 5 fallos, espera creciente (30 s, 1 min, 2 min… hasta 15 min).
+const pwFails = { n: 0, until: 0 };
+globalThis.__bfPwReset = () => { pwFails.n = 0; pwFails.until = 0; };   // para las pruebas (solo se puede llamar desde el propio motor)
+async function openVault(box, password) {
+  const now = Date.now();
+  if (now < pwFails.until) throw new Error(tr('Demasiados intentos. Espera {s} s y vuelve a probar.', { s: Math.ceil((pwFails.until - now) / 1000) }));
+  try {
+    const out = await openVaultRaw(box, password);
+    pwFails.n = 0; pwFails.until = 0;
+    return out;
+  } catch (e) {
+    pwFails.n++;
+    if (pwFails.n >= 5) pwFails.until = Date.now() + Math.min(15 * 60e3, 30e3 * 2 ** (pwFails.n - 5));
+    throw e;
+  }
 }
 
 const handlers = {
@@ -2360,7 +2377,7 @@ Object.assign(handlers, {
   async realMoveOut({ password }) {
     const r = await realLoad();
     if (!r.vault) throw new Error(tr('Aún no hay wallet del bot.'));
-    await openVault(r.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    await openVault(r.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     if (Object.keys(r.positions).length) throw new Error(tr('Tiene posiciones abiertas: véndelas antes de moverla.'));
     const bundle = { kind: 'blankfire-bot-wallet', v: 1, address: r.address, withdrawTo: r.withdrawTo, createdAt: r.createdAt, vault: r.vault, config: { ...r.config, mode: 'off' }, at: Date.now() };
     await realPatch((x) => { x.config.mode = 'off'; x.movedAt = Date.now(); realLog(x, { kind: 'info', t: 'wallet llevada a la app de escritorio: aquí queda apagada' }); });
@@ -2372,7 +2389,7 @@ Object.assign(handlers, {
     if (r.vault && !r.movedAt) throw new Error(tr('Aquí ya hay una wallet del bot.'));
     const b = typeof bundle === 'string' ? JSON.parse(bundle) : bundle;
     if (b?.kind !== 'blankfire-bot-wallet' || !b.vault || !isAddress(b.address) || !isAddress(b.withdrawTo)) throw new Error(tr('Ese archivo no es una wallet del bot de Blankfire.'));
-    const secret = await openVault(b.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    const secret = await openVault(b.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     if (keypairFromSecret(secret).address !== b.address) throw new Error(tr('El archivo está dañado: la clave no corresponde a la dirección.'));
     if (r.vault && r.address !== b.address) throw new Error(tr('Aquí ya hay otra wallet del bot distinta.'));
     await realPatch((x) => {
@@ -2405,7 +2422,7 @@ Object.assign(handlers, {
   async realUnlock({ password }) {
     const r = await realLoad();
     if (!r.vault) throw new Error(tr('Aún no hay wallet del bot.'));
-    const secret = await openVault(r.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    const secret = await openVault(r.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     const kp = keypairFromSecret(secret);
     if (kp.address !== r.address) throw new Error(tr('La clave no coincide con la wallet guardada.'));
     await chrome.storage.session.set({ [REAL_SESSION]: b64encode(secret) });
@@ -2491,7 +2508,7 @@ Object.assign(handlers, {
   async realWithdraw({ sol, all, password }) {
     const r = await realLoad();
     if (!r.vault) throw new Error(tr('Aún no hay wallet del bot.'));
-    const secret = await openVault(r.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    const secret = await openVault(r.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     const kp = keypairFromSecret(secret);
     const bal = await lamportsOf(kp.address);
     const fee = 5000;
@@ -2512,14 +2529,14 @@ Object.assign(handlers, {
   async realExport({ password }) {
     const r = await realLoad();
     if (!r.vault) throw new Error(tr('Aún no hay wallet del bot.'));
-    const secret = await openVault(r.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    const secret = await openVault(r.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     return { backup: b58encode(secret) };
   },
   // Borrar la wallet del bot: solo si está vacía (o casi) y sin posiciones.
   async realDelete({ password }) {
     const r = await realLoad();
     if (!r.vault) return handlers.realState();
-    await openVault(r.vault, password).catch(() => { throw new Error(tr('Contraseña incorrecta.')); });
+    await openVault(r.vault, password).catch((e) => { throw new Error(/Demasiados|Too many/.test(e?.message || '') ? e.message : tr('Contraseña incorrecta.')); });
     if (Object.keys(r.positions).length) throw new Error(tr('Tiene posiciones abiertas: véndelas antes.'));
     // Si no se puede comprobar el saldo, NO se borra: podría tener SOL dentro y se perderían.
     const bal = await lamportsOf(r.address).catch(() => { throw new Error(tr('No he podido comprobar el saldo (¿sin conexión?). No borro nada.')); });

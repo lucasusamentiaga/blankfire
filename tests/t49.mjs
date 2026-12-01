@@ -26,6 +26,10 @@ ok(await win.evaluate(() => /bandeja/.test(document.body.innerText) || /tray/.te
 ok(!(await win.evaluate(() => /Opera mira como mucho/.test(document.body.innerText))), 'no dice que en Opera mira cada 30 s (aquí no aplica)');
 // Elegir ritmo Rápido desde la ventana
 await win.locator('.pace input[value="fast"]').check(); await win.waitForTimeout(600);
+// Seguridad: las ventanas no pueden leer claves de API, el token de Telegram ni la wallet cifrada.
+await win.evaluate(() => new Promise((r) => chrome.runtime.sendMessage({ type: 'saveKeys', keys: { jupiter: 'SECRETO-DE-PRUEBA' } }, r))).catch(() => {});
+const leak = await win.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)) + JSON.stringify(await chrome.storage.local.get(['blankfireKeys', 'blankfireReal'])));
+ok(!/SECRETO-DE-PRUEBA|blankfireKeys|blankfireReal/.test(leak), 'las ventanas no ven claves, token ni wallet: ' + leak.slice(0, 80));
 const cfg = await win.evaluate(() => new Promise((r) => chrome.runtime.sendMessage({ type: 'botState' }, r)));
 ok(cfg.data.config.pace === 'fast', 'elegir Rápido se guarda en el motor');
 ok(/cada 20 s/.test(await win.locator('.pace.on').innerText()), 'en la app, Rápido mira cada 20 s');
