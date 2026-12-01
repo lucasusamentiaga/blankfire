@@ -168,6 +168,7 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .fld small { color: var(--fx-ink-3); font-size: 12px; text-wrap: pretty; }
 .fi { display: flex; align-items: center; border-radius: var(--fx-r-sm); background: var(--fx-raise); outline: 1px solid var(--fx-line-soft); transition: outline-color var(--fx-fast) var(--fx-ease); }
 .fi:focus-within { outline-color: var(--fx-brand-ring); }
+.fi:has(input[aria-invalid="true"]) { outline-color: var(--fx-down); }
 .fi input { flex: 1; min-width: 0; width: 100%; padding: 7px 9px; border: 0; background: none; font-family: var(--fx-font-num); font-size: 14px; -moz-appearance: textfield; }
 .fi input:focus { outline: none; }
 .fi input:disabled { color: var(--fx-ink-3); }

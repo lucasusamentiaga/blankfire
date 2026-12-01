@@ -539,11 +539,11 @@ function intro(cfg, past) {
     <form id="startForm" data-form="start" class="start">
       <div class="q">
         <label class="ql" for="budgetSol">${tr('¿Con cuánto practicas?')}</label>
-        <p class="qh">${money?.solEur ? tr('Pon lo mismo que piensas meter de verdad. Hoy 1 SOL son {e}: 20 € son {s} SOL.', { e: `${money.solEur.toFixed(0)} €`, s: fmtSol(20 / money.solEur) }) : tr('Pon lo mismo que piensas meter de verdad.')}</p>
+        <p class="qh" id="budgetHint">${money?.solEur ? tr('Pon lo mismo que piensas meter de verdad. Hoy 1 SOL son {e}: 20 € son {s} SOL.', { e: `${money.solEur.toFixed(0)} €`, s: fmtSol(20 / money.solEur) }) : tr('Pon lo mismo que piensas meter de verdad.')}</p>
         <div class="budget-r">
-          <span class="fi big"><input id="budgetSol" type="number" name="budgetSol" form="startForm" value="${cfg.budgetSol}" min="0.05" max="1000" step="0.01" inputmode="decimal"><em>SOL</em></span>
+          <span class="fi big"><input id="budgetSol" type="text" name="budgetSol" form="startForm" value="${esc(budgetDraft ?? String(cfg.budgetSol).replace('.', getLang() === 'en' ? '.' : ','))}" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="budgetHint"><em>SOL</em></span>
           ${money?.solEur ? `<button type="button" class="btn small ghost" data-act="eur20">${tr('Usar 20 €')}</button>` : ''}
-          ${money?.solEur ? `<span class="muted sm">≈ <span class="num" data-ref="eur">${(cfg.budgetSol * money.solEur).toFixed(0)} €</span></span>` : ''}
+          ${money?.solEur ? `<span class="muted sm">≈ <span class="num" data-ref="eur">${((parseSol(budgetDraft) ?? cfg.budgetSol) * money.solEur).toFixed(0)} €</span></span>` : ''}
         </div>
       </div>
       <fieldset class="q">
@@ -563,6 +563,17 @@ function intro(cfg, past) {
     ${past?.length ? `<h3>${tr('Sesiones anteriores')}</h3><ul class="past">${past.slice(0, 6).map((p) => `<li><span>${day(p.startedAt)}</span><span class="num">${fmtSol(p.budgetSol)} → ${fmtSol(p.balance)} SOL</span><span class="num ${tone(p.balance - p.budgetSol)}">${fmtPct((p.balance / p.budgetSol - 1) * 100, 1, { sign: true })}</span><span>${tr(p.trades === 1 ? '1 operación' : '{n} operaciones', { n: p.trades })}</span></li>`).join('')}</ul>` : ''}
   </section>`;
 }
+
+// Saldo escrito a mano: admite coma o punto («0,25» y «0.25») y no se pierde al repintar.
+let budgetDraft = null;
+function parseSol(v) {
+  if (v == null) return null;
+  const t = String(v).trim().replace(/\s/g, '').replace(',', '.');
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+const budgetIn = () => parseSol($('input[name="budgetSol"][form="startForm"]')?.value);
 
 // ---------- Pintar ----------
 function render() {
@@ -639,7 +650,7 @@ document.addEventListener('click', async (e) => {
   }
   if (a === 'realLock') { await realAct('realLock'); return; }
   if (a === 'realReclaim') { await realAct('realReclaim'); return; }
-  if (a === 'eur20' && money?.solEur) { const i = $('input[name="budgetSol"][form="startForm"]'); if (i) { i.value = (Math.round((20 / money.solEur) * 100) / 100).toFixed(2); i.dispatchEvent(new Event('input', { bubbles: true })); } return; }
+  if (a === 'eur20' && money?.solEur) { const i = $('input[name="budgetSol"][form="startForm"]'); if (i) { i.value = (Math.round((20 / money.solEur) * 100) / 100).toFixed(2).replace('.', getLang() === 'en' ? '.' : ','); i.dispatchEvent(new Event('input', { bubbles: true })); } return; }
   if (a === 'backtest') { btBusy = true; render(); const r = await send({ type: 'botBacktest' }); btBusy = false; bt = r.ok ? r.data : { error: r.error }; render(); return; }
   if (a === 'realSmoke') { smoke = 'busy'; render(); const r = await send({ type: 'realSmoke' }); smoke = r.ok ? r.data : { ok: false, steps: [{ t: 'falló: {e}', ok: false, v: { e: r.error } }], costSol: 0 }; await loadReal(); return; }
   if (a === 'tgTest') { const r = await send({ type: 'botTgTest' }); toast(r.ok ? tr('Enviado: mira Telegram.') : r.error, !r.ok); return; }
@@ -710,9 +721,10 @@ document.addEventListener('submit', async (e) => {
   if (f === 'realWithdraw') { const t = e.target, btn = t.querySelector('button[type="submit"]'); btn.disabled = true; const r = await realAct('realWithdraw', { sol: Number(t.sol.value), all: t.all.checked, password: t.pw.value }); btn.disabled = false; if (r) toast(tr('Retirado a tu Phantom.')); return; }
   if (f === 'copilot') { const t = e.target; const r = await act('botCopilot', { copilot: defined({ on: t.on.checked, maxSol: numIn(t.maxSol), maxPerDay: numIn(t.maxPerDay), ttlMin: numIn(t.ttlMin) }) }); if (r) toast(tr('Guardado.')); }
   if (f === 'start') {
-    const budget = Number($('input[name="budgetSol"][form="startForm"]')?.value);
-    // Un saldo vacío o mal escrito (p. ej. con coma en un navegador en inglés) no arranca con el mínimo a escondidas.
-    if (!(budget >= 0.05 && budget <= 1000)) { toast(tr('Escribe un saldo entre 0,05 y 1000 SOL (con punto: 0.13).'), true); return; }
+    const budget = budgetIn();
+    // Un saldo vacío o mal escrito no arranca con el mínimo a escondidas.
+    if (!(budget >= 0.05 && budget <= 1000)) { toast(tr('Escribe un saldo entre 0,05 y 1000 SOL (por ejemplo 0,25).'), true); $('#budgetSol')?.focus(); return; }
+    budgetDraft = null;
     const form = $('form[data-form="cfg"]');
     document.activeElement?.blur?.();
     await act('botStart', { config: { ...(form ? readCfg(form) : {}), budgetSol: budget } });
@@ -725,7 +737,12 @@ document.addEventListener('input', (e) => {
     e.target.style.setProperty('--p', `${((v - STOP_MIN) / (STOP_MAX - STOP_MIN)) * 100}%`);
     e.target.setAttribute('aria-valuetext', fmtPct(-v, 1));
   }
-  if (e.target.name === 'budgetSol' && money?.solEur) { const o = $('[data-ref="eur"]'); if (o) o.textContent = `${((Number(e.target.value) || 0) * money.solEur).toFixed(0)} €`; }
+  if (e.target.name === 'budgetSol') {
+    budgetDraft = e.target.value;
+    const v = parseSol(e.target.value), bad = e.target.value.trim() !== '' && !(v >= 0.05 && v <= 1000);
+    e.target.setAttribute('aria-invalid', bad ? 'true' : 'false');
+    if (money?.solEur) { const o = $('[data-ref="eur"]'); if (o) o.textContent = `${((v || 0) * money.solEur).toFixed(0)} €`; }
+  }
   if (['budgetSol', 'sizePct', 'stopPct', 'maxCostPct'].includes(e.target.name)) {
     const form = $('form[data-form="cfg"]'), box = $('[data-ref="cost"]');
     if (!form || !box) return;
@@ -733,15 +750,21 @@ document.addEventListener('input', (e) => {
     const base = (live ? store.session.config : store.config) || BOT_DEFAULTS;
     const intro = $('input[name="budgetSol"][form="startForm"]');
     const next = { ...base, ...readCfg(form), filters: base.filters };
-    if (!live && intro) next.budgetSol = Number(intro.value) || base.budgetSol;
+    if (!live && intro) next.budgetSol = parseSol(intro.value) || base.budgetSol;
     box.outerHTML = costBox(next);
   }
+});
+// El saldo se guarda al salir del campo: así sigue ahí al volver a abrir la ventana.
+document.addEventListener('change', async (e) => {
+  if (e.target.name !== 'budgetSol' || e.target.form?.dataset.form !== 'start') return;
+  const v = parseSol(e.target.value);
+  if (v >= 0.05 && v <= 1000 && v !== store?.config?.budgetSol) { await act('botConfig', { config: { budgetSol: v } }); budgetDraft = null; render(); }
 });
 // Elegir ritmo: se guarda al momento y ajusta todos los valores (se ven en Ajustes avanzados).
 document.addEventListener('change', async (e) => {
   if (e.target.name !== 'pace' || e.target.type !== 'radio') return;
-  const budget = Number($('input[name="budgetSol"][form="startForm"]')?.value);
-  await act('botConfig', { config: { pace: e.target.value, usePace: true, ...(budget > 0 ? { budgetSol: budget } : {}) } });
+  const budget = budgetIn();
+  await act('botConfig', { config: { pace: e.target.value, usePace: true, ...(budget >= 0.05 && budget <= 1000 ? { budgetSol: budget } : {}) } });
 });
 // Se apunta al hacer clic (al momento): el evento «toggle» llega después y, si la ventana se repinta
 // justo entre medias (pasa a menudo con el bot en marcha), se perdía y el desplegable se cerraba solo.

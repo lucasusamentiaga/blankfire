@@ -1877,4 +1877,5 @@ export const EN = {
   "las 10 mayores wallets tienen {p}": "top 10 wallets hold {p}",
   "{n} wallets conectadas entre sí (insiders)": "{n} linked wallets (insiders)",
   "creador: {d} de {t} monedas muertas": "creator: {d} of {t} coins dead",
+  "Escribe un saldo entre 0,05 y 1000 SOL (por ejemplo 0,25).": "Enter a balance between 0.05 and 1000 SOL (for example 0.25).",
 };

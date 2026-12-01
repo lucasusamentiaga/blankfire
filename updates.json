@@ -3,6 +3,15 @@
     "ai": false
   },
   "releases": {
+    "1.27.1": {
+      "date": "2026-12-01",
+      "es": [
+        "Arreglado: el saldo con el que empiezas el bot volvía a 0,3 al salir del campo, y con coma («0,4») se convertía en 4. Ahora acepta coma o punto, se guarda y se marca en rojo si no vale"
+      ],
+      "en": [
+        "Fixed: the bot's starting balance went back to 0.3 when you left the field, and a comma («0,4») turned it into 4. It now accepts comma or dot, is saved, and turns red when invalid"
+      ]
+    },
     "1.27.0": {
       "date": "2026-11-26",
       "es": [

@@ -253,9 +253,18 @@ function compose({ frames, total }, cards, outFile, dir) {
   }
   fc = fc.replace(/;$/, '');
   const audioIdx = over.length + 1;
-  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', fc, '-map', `[${last}]`, '-map', `${audioIdx}:a`,
-    '-t', len.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
-    '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true });
+  // Tope de tamaño: la subida automática a TikTok (Claude en Chrome) solo acepta archivos de hasta 3,8 MB.
+  // Se reparte ese tope entre los segundos del vídeo; si aun así se pasa, se vuelve a codificar más ajustado.
+  const MAX_BYTES = Number(process.env.BLANKFIRE_TIKTOK_MAX_MB || 3.5) * 1e6;
+  let kbps = Math.max(500, Math.floor((MAX_BYTES * 8) / len / 1000) - 64);
+  for (let tries = 0; tries < 4; tries++) {
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', fc, '-map', `[${last}]`, '-map', `${audioIdx}:a`,
+      '-t', len.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-tune', 'animation', '-crf', '21',
+      '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`, '-pix_fmt', 'yuv420p', '-profile:v', 'high',
+      '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true });
+    if (fs.statSync(outFile).size <= MAX_BYTES * 1.08) break;
+    kbps = Math.floor(kbps * 0.8);
+  }
   return len;
 }
 
