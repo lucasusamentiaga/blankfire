@@ -4,7 +4,9 @@ Cada día a las 08:30 se generan dos vídeos verticales (1080x1920, ~20 s): uno 
 
 - **Qué se ve:** la app de verdad (bot, comisiones o radar) con datos de ejemplo, marcada como «Demo · datos de ejemplo». Nunca se graba tu cuenta ni tu dinero.
 - **Textos:** gancho, 4 frases y cierre, con la tipografía de Blankfire. Las ideas están en `ideas.json` (rotan solas; añade más cuando quieras). Ninguna promete ganancias.
-- **Sonido:** sin música a propósito. La eliges en TikTok al publicar: es la forma legal de usar canciones de moda y además ayuda al alcance.
+- **Voz:** la voz clonada del primer vídeo («Voz C (clonada)» en Voicebox, semilla 5), generada en tu PC y gratis. Una sola toma por vídeo con el guion de `ideas.json` («voice»), para que la voz no cambie a mitad. Si Voicebox no está abierto, `make.mjs` lo arranca solo (`D:\Blankfire TikTok\voz\voicebox`). Sin voz no se hace el vídeo (salvo con `--mudo`).
+- **Miniatura:** cada vídeo trae su `.jpg` al lado (texto grande de «thumb» sobre la propia grabación) y además sale en el primer instante del vídeo, que TikTok usa de portada.
+- **Música:** si quieres, se elige en TikTok al publicar (bajita, debajo de la voz).
 - **Dónde quedan:** `D:\Blankfire TikTok\` (nada en OneDrive ni en la carpeta del proyecto). Junto a cada vídeo, un `.txt` con la descripción y los hashtags, y un `registro.txt` con lo que ha pasado cada día.
 
 ## Publicar

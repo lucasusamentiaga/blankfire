@@ -1,18 +1,20 @@
 // Blankfire · vídeos de TikTok hechos en tu PC, gratis.
 // 1) Graba la app (con datos de ejemplo, sin tocar tu cuenta) en vertical 1080x1920.
 // 2) Pone encima el gancho, los textos y el cierre con la tipografía de Blankfire.
-// 3) Monta el MP4 con ffmpeg (sin música: la eliges tú en TikTok al publicar, que es legal y da alcance).
+// 3) Pone la voz en off (tu voz clonada en Voicebox, gratis y en tu PC: UNA sola toma para todo el vídeo).
+// 4) Monta el MP4 con ffmpeg y guarda la miniatura (.jpg) al lado. La música, si quieres, se elige en TikTok.
 //
 // Uso:  node make.mjs --today            (los dos de hoy: ES y EN)
 //       node make.mjs --idea=rug --lang=es
 //       node make.mjs --all               (todas las ideas, para revisar)
+//       añade --mudo para hacerlo sin voz (si Voicebox no está)
 // Que las peticiones del motor de la extensión (service worker) también pasen por los datos de ejemplo.
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 const { chromium } = await import('playwright');
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +31,65 @@ try { const m = await import('ffmpeg-static'); if (m.default && fs.existsSync(m.
 const IDEAS = JSON.parse(fs.readFileSync(path.join(HERE, 'ideas.json'), 'utf8')).ideas;
 // Todo lo que pasa queda también en registro.txt, en la misma carpeta que los vídeos.
 const log = (...a) => { const l = `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ${a.join(' ')}`; console.log(l); try { fs.mkdirSync(OUT, { recursive: true }); fs.appendFileSync(path.join(OUT, 'registro.txt'), l + '\n'); } catch { /* */ } };
+
+// ---------- Voz en off (Voicebox en tu PC: gratis, sin internet) ----------
+// Siempre la misma voz: el perfil clonado del primer vídeo, con la misma semilla. Una sola generación por vídeo
+// (nada de pegar trozos), para que la voz no cambie de tono a mitad.
+const VB_DIR = process.env.VOICEBOX_DIR || 'D:\\Blankfire TikTok\\voz\\voicebox';
+const VB_URLS = [process.env.VOICEBOX_URL, 'http://127.0.0.1:8000', 'http://127.0.0.1:17493'].filter(Boolean);
+const VB_PROFILE = process.env.VOICEBOX_PROFILE || 'Voz C (clonada)';
+const VB_SEED = Number(process.env.VOICEBOX_SEED || 5);
+let vbUrl = null;
+async function vbAlive() {
+  for (const u of VB_URLS) { try { const r = await fetch(`${u}/profiles`, { signal: AbortSignal.timeout(4000) }); if (r.ok) return u; } catch { /* siguiente */ } }
+  return null;
+}
+async function voicebox() {
+  if (vbUrl) return vbUrl;
+  vbUrl = await vbAlive();
+  if (vbUrl) return vbUrl;
+  const py = path.join(VB_DIR, 'backend', 'venv', 'Scripts', 'python.exe');
+  if (!fs.existsSync(py)) throw new Error(`no encuentro Voicebox en ${VB_DIR}`);
+  log('arrancando Voicebox (la voz) …');
+  const p = spawn(py, ['-m', 'backend.main', '--data-dir', path.join(VB_DIR, 'data')], { cwd: VB_DIR, detached: true, stdio: 'ignore', windowsHide: true });
+  p.unref();
+  for (let i = 0; i < 60 && !vbUrl; i++) { await new Promise((r) => setTimeout(r, 3000)); vbUrl = await vbAlive(); }
+  if (!vbUrl) throw new Error('Voicebox no arrancó en 3 minutos');
+  return vbUrl;
+}
+// Duración de un WAV leyendo su cabecera (sin ffprobe).
+export function wavSeconds(buf) {
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
+  let off = 12, rate = 0;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('ascii', off, off + 4), size = buf.readUInt32LE(off + 4);
+    if (id === 'fmt ') rate = buf.readUInt32LE(off + 16);           // bytes por segundo
+    if (id === 'data') return rate ? Math.min(size, buf.length - off - 8) / rate : null;
+    off += 8 + size + (size % 2);
+  }
+  return null;
+}
+async function makeVoice(text, lang, file) {
+  const api = await voicebox();
+  const j = async (pth, opt = {}) => { const r = await fetch(api + pth, { ...opt, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(opt.timeout || 30000) }); if (!r.ok) throw new Error(`Voicebox ${pth}: ${r.status}`); return r; };
+  const profs = await (await j('/profiles')).json();
+  const prof = profs.find((p) => p.name === VB_PROFILE);
+  if (!prof) throw new Error(`no existe el perfil de voz «${VB_PROFILE}» en Voicebox`);
+  const g = await (await j('/generate', { method: 'POST', timeout: 600000, body: JSON.stringify({ profile_id: prof.id, text, language: lang, engine: 'qwen', model_size: '1.7B', seed: VB_SEED, normalize: true, max_chunk_chars: 2000, crossfade_ms: 0 }) })).text();
+  const gid = JSON.parse(g.trim().startsWith('data:') ? g.trim().split('\n').filter((l) => l.startsWith('data:')).at(-1).slice(5) : g).id;
+  for (let i = 0; i < 200; i++) {
+    const st = await (await j(`/generate/${gid}/status`)).text();
+    const s = JSON.parse(st.trim().startsWith('data:') ? st.trim().split('\n').filter((l) => l.startsWith('data:')).at(-1).slice(5) : st);
+    if (s.status === 'completed') break;
+    if (['failed', 'error'].includes(s.status)) throw new Error(`la voz falló: ${s.error || s.status}`);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  const buf = Buffer.from(await (await j(`/audio/${gid}`, { timeout: 60000 })).arrayBuffer());
+  const secs = wavSeconds(buf);
+  if (!secs || secs < 3) throw new Error('la voz salió vacía');
+  fs.writeFileSync(file, buf);
+  return secs;
+}
 
 // ---------- Datos de ejemplo (nunca tu cuenta ni dinero real) ----------
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -140,7 +201,7 @@ const SCENES = {
 };
 
 // ---------- Grabación (fotogramas JPEG con su instante, como hace Chrome al compartir pantalla) ----------
-async function record(sceneName, lang, dir) {
+async function record(sceneName, lang, dir, minSec = 0) {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'bf-tiktok-'));
   const ctx = await chromium.launchPersistentContext(prof, { headless: true, channel: 'chromium', viewport: { width: W, height: H }, deviceScaleFactor: DPR, locale: lang === 'en' ? 'en-US' : 'es-ES',
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, `--lang=${lang === 'en' ? 'en-US' : 'es-ES'}`] });
@@ -171,6 +232,13 @@ async function record(sceneName, lang, dir) {
     await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: W * DPR, maxHeight: H * DPR, everyNthFrame: 1 });
     t0 = Date.now(); on = true;
     await play();
+    // Si la voz dura más que la escena, se sigue grabando la app en marcha con un desplazamiento suave.
+    let dir2 = 1;
+    while ((Date.now() - t0) / 1000 < minSec) {
+      const moved = await page.evaluate((d) => { const y = scrollY; scrollBy(0, d * 3); return scrollY !== y; }, dir2).catch(() => false);
+      if (!moved) dir2 = -dir2;
+      await page.waitForTimeout(40);
+    }
     on = false;
     const total = (Date.now() - t0) / 1000;
     await cdp.send('Page.stopScreencast').catch(() => {});
@@ -198,6 +266,37 @@ html, body { margin: 0; background: transparent; width: 1080px; height: 1920px; 
 .out p { margin: 0 90px; font: 800 64px/1.15 D; text-wrap: balance; }
 .out small { font: 600 36px B; color: oklch(0.8 0.01 80); }
 `;
+const COVER_CSS = `
+.cv { position: absolute; inset: 0; overflow: hidden; background: #0b0a09; }
+.cv .bg { position: absolute; inset: -60px; background-size: cover; background-position: center; filter: blur(28px) brightness(0.45) saturate(1.1); }
+.cv .head { position: absolute; left: 40px; right: 40px; top: 300px; height: 560px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 22px; text-align: center; }
+.cv .top { text-align: center; color: #fff; font: 800 62px/1.1 D; text-wrap: balance; text-shadow: 0 4px 0 #000, 0 0 24px #000; }
+.cv .big { text-align: center; color: oklch(0.68 0.2 28); font: 800 150px/1 D; letter-spacing: -0.02em; text-wrap: balance; text-transform: uppercase; -webkit-text-stroke: 10px #000; paint-order: stroke fill; }
+.cv .hi { text-align: center; color: oklch(0.83 0.15 78); font: 800 64px/1.1 D; text-wrap: balance; text-shadow: 0 4px 0 #000; }
+.cv .shot { position: absolute; left: 170px; width: 740px; top: 900px; height: 520px; border-radius: 24px; background-size: cover; background-position: center 18%; outline: 3px solid oklch(0.83 0.15 78 / 0.7); box-shadow: 0 8px 0 #000; }
+.cv .brand { position: absolute; left: 0; right: 0; top: 1500px; display: flex; align-items: center; justify-content: center; gap: 26px; color: #fff; font: 800 92px/1 D; }
+.cv .brand img { width: 104px; height: 104px; border-radius: 22px; }
+.cv .tagl { position: absolute; left: 30px; right: 30px; top: 1640px; text-align: center; color: #fff; font: 600 50px/1.1 B; text-shadow: 0 3px 0 #000; }
+`;
+// Miniatura: el texto grande con fondo de la propia grabación (como la del primer vídeo).
+async function renderCover(idea, lang, dir, frame) {
+  const t = idea[lang].thumb || { top: '', big: idea[lang].hook, hi: '' };
+  const b = await chromium.launch({ headless: true });
+  try {
+    const page = await b.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
+    const img = pathToFileURL(frame).href, icon = pathToFileURL(path.join(EXT, 'icons', 'icon128.png')).href;
+    const f = path.join(dir, 'cover.html');
+    fs.writeFileSync(f, `<!doctype html><meta charset="utf-8"><style>${CSS}${COVER_CSS}</style><div class="cv"><div class="bg" style="background-image:url('${img}')"></div>
+      <div class="head"><div class="top">${esc(t.top)}</div><div class="big">${esc(t.big)}</div><div class="hi">${esc(t.hi)}</div></div>
+      <div class="shot" style="background-image:url('${img}')"></div>
+      <div class="brand"><img src="${icon}" alt="">Blankfire</div>
+      <div class="tagl">${esc(lang === 'en' ? 'Practice memecoins with fake money' : 'Practica memecoins con dinero de mentira')}</div></div>`);
+    await page.goto(pathToFileURL(f).href); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(150);
+    const png = path.join(dir, 'cover.png');
+    await page.screenshot({ path: png });
+    return png;
+  } finally { await b.close(); }
+}
 async function renderCards(idea, lang, dir) {
   const v = idea[lang];
   const b = await chromium.launch({ headless: true });
@@ -222,7 +321,7 @@ async function renderCards(idea, lang, dir) {
 }
 
 // ---------- Montaje ----------
-function compose({ frames, total }, cards, outFile, dir) {
+function compose({ frames, total }, cards, outFile, dir, voice = null) {
   // Fotogramas con su duración real (la grabación no va a ritmo fijo).
   const list = path.join(dir, 'frames.txt');
   let txt = '';
@@ -243,7 +342,10 @@ function compose({ frames, total }, cards, outFile, dir) {
   add(cards.hook, 0, HOOK, 0.2);
   cards.beats.forEach((p, k) => add(p, beatStart + k * per + 0.15, beatStart + (k + 1) * per - 0.15));   // sin solaparse al cambiar de texto
   add(cards.out, len - OUTRO, len + 1, 0.3);
-  inputs.push('-f', 'lavfi', '-t', String(len), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+  // La miniatura, en el primer instante: TikTok la usa de portada por defecto.
+  if (cards.cover) add(cards.cover, 0, 0.4, 0.01);
+  if (voice) inputs.push('-i', voice);
+  else inputs.push('-f', 'lavfi', '-t', String(len), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
   let fc = `[0:v]fps=${FPS},scale=1080:1920:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=${OUTRO + 1}[v0];`;
   let last = 'v0';
   for (const o of over) {
@@ -251,17 +353,19 @@ function compose({ frames, total }, cards, outFile, dir) {
     fc += `[${last}][o${o.i}]overlay=0:0:enable='between(t,${o.a.toFixed(2)},${o.b.toFixed(2)})'[v${o.i}];`;
     last = `v${o.i}`;
   }
-  fc = fc.replace(/;$/, '');
   const audioIdx = over.length + 1;
+  // Voz: entra a los 0,25 s, volumen de TikTok (−14 LUFS) y silencio hasta el final.
+  if (voice) fc += `[${audioIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=250|250,apad,atrim=0:${len.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=7[aout];`;
+  fc = fc.replace(/;$/, '');
   // Tope de tamaño: la subida automática a TikTok (Claude en Chrome) solo acepta archivos de hasta 3,8 MB.
   // Se reparte ese tope entre los segundos del vídeo; si aun así se pasa, se vuelve a codificar más ajustado.
   const MAX_BYTES = Number(process.env.BLANKFIRE_TIKTOK_MAX_MB || 3.5) * 1e6;
   let kbps = Math.max(500, Math.floor((MAX_BYTES * 8) / len / 1000) - 64);
   for (let tries = 0; tries < 4; tries++) {
-    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', fc, '-map', `[${last}]`, '-map', `${audioIdx}:a`,
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', fc, '-map', `[${last}]`, '-map', voice ? '[aout]' : `${audioIdx}:a`,
       '-t', len.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-tune', 'animation', '-crf', '21',
       '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`, '-pix_fmt', 'yuv420p', '-profile:v', 'high',
-      '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true });
+      '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true });
     if (fs.statSync(outFile).size <= MAX_BYTES * 1.08) break;
     kbps = Math.floor(kbps * 0.8);
   }
@@ -274,12 +378,22 @@ async function makeOne(idea, lang) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `bf-${name}-`));
   try {
     log(`grabando «${idea.id}» (${lang}) …`);
-    const rec = await record(idea.scene, lang, work);
+    // Primero la voz (una sola toma): su duración marca lo que dura el vídeo.
+    let voice = null, vsecs = 0;
+    if (!has('mudo') && idea[lang].voice) {
+      voice = path.join(work, 'voz.wav');
+      vsecs = await makeVoice(idea[lang].voice, lang, voice);
+      log(`voz lista (${vsecs.toFixed(1)} s)`);
+    }
+    const rec = await record(idea.scene, lang, work, vsecs ? vsecs + 0.85 - 2.6 : 0);
     if (rec.frames.length < 30) throw new Error(`muy pocos fotogramas (${rec.frames.length})`);
     const cards = await renderCards(idea, lang, work);
+    cards.cover = await renderCover(idea, lang, work, rec.frames[Math.floor(rec.frames.length * 0.45)].f);
     fs.mkdirSync(OUT, { recursive: true });
     const mp4 = path.join(OUT, `${name}.mp4`);
-    const secs = compose(rec, cards, mp4, work);
+    const secs = compose(rec, cards, mp4, work, voice);
+    // Miniatura aparte, para subirla como portada en TikTok.
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', cards.cover, '-q:v', '3', path.join(OUT, `${name}.jpg`)], { windowsHide: true });
     fs.writeFileSync(path.join(OUT, `${name}.txt`), `${idea[lang].desc}\n`);
     log(`listo: ${mp4} (${secs.toFixed(1)} s, ${(fs.statSync(mp4).size / 1e6).toFixed(1)} MB)`);
     return mp4;
