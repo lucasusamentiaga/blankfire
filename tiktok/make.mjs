@@ -75,10 +75,14 @@ async function makeVoice(text, lang, file) {
   const profs = await (await j('/profiles')).json();
   const prof = profs.find((p) => p.name === VB_PROFILE);
   if (!prof) throw new Error(`no existe el perfil de voz «${VB_PROFILE}» en Voicebox`);
-  const g = await (await j('/generate', { method: 'POST', timeout: 600000, body: JSON.stringify({ profile_id: prof.id, text, language: lang, engine: 'qwen', model_size: '1.7B', seed: VB_SEED, normalize: true, max_chunk_chars: 2000, crossfade_ms: 0 }) })).text();
+  const g = await (await j('/generate', { method: 'POST', timeout: 900000, body: JSON.stringify({ profile_id: prof.id, text, language: lang, engine: 'qwen', model_size: '1.7B', seed: VB_SEED, normalize: true, max_chunk_chars: 2000, crossfade_ms: 0 }) })).text();
   const gid = JSON.parse(g.trim().startsWith('data:') ? g.trim().split('\n').filter((l) => l.startsWith('data:')).at(-1).slice(5) : g).id;
-  for (let i = 0; i < 200; i++) {
-    const st = await (await j(`/generate/${gid}/status`)).text();
+  // El estado puede llegar como flujo que no se cierra hasta acabar (y la primera vez carga el modelo): se espera sin rendirse.
+  const t0 = Date.now();
+  for (;;) {
+    if (Date.now() - t0 > 15 * 60e3) throw new Error('la voz tardó más de 15 min');
+    let st;
+    try { st = await (await j(`/generate/${gid}/status`, { timeout: 900000 })).text(); } catch { await new Promise((r) => setTimeout(r, 5000)); continue; }
     const s = JSON.parse(st.trim().startsWith('data:') ? st.trim().split('\n').filter((l) => l.startsWith('data:')).at(-1).slice(5) : st);
     if (s.status === 'completed') break;
     if (['failed', 'error'].includes(s.status)) throw new Error(`la voz falló: ${s.error || s.status}`);
