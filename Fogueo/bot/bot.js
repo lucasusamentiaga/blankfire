@@ -2,6 +2,7 @@
 import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
+import { startTour, tourSeen, tourOpen } from './tour.js';
 import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -74,8 +75,8 @@ function header(s) {
         <p class="paper">${tr('SOL de práctica con saldo propio: no toca tu cuenta de Blankfire ni ninguna wallet.')}</p>
       </div>
     </div>
-    <div class="ctl">
-      ${pagesNav('bot')}<button class="lang" data-act="lang" aria-label="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'ES' : 'EN'}</button>
+    <div class="ctl" data-tour="controls">
+      ${pagesNav('bot')}<button class="tourbtn" data-act="tour" aria-label="${esc(tr('Recorrido guiado'))}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.8 7.2 11 11 7.2 12.8 9 9Z" fill="currentColor"/></svg><span>${tr('Recorrido')}</span></button><button class="lang" data-act="lang" aria-label="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'ES' : 'EN'}</button>
       ${ctl}
     </div>
   </header>`;
@@ -86,7 +87,7 @@ function nowStrip(s) {
   const c = s.config, t = paceTimes(c, DESKTOP), n = Object.keys(s.positions).length;
   const watch = fmtDuration(t.watchMin * 60e3);
   const openTxt = (n) => n === 1 ? tr('su posición abierta') : tr('sus {n} abiertas', { n });
-  if (s.status === 'paused') return `<div class="now paused" role="status"><span class="pulse"></span><p><b>${tr('En pausa.')}</b> ${n ? tr('Vigila {o} cada {w}; no compra nada nuevo.', { o: openTxt(n), w: watch }) : tr('No compra nada nuevo hasta que pulses «Reanudar».')}</p></div>`;
+  if (s.status === 'paused') return `<div data-tour="now" class="now paused" role="status"><span class="pulse"></span><p><b>${tr('En pausa.')}</b> ${n ? tr('Vigila {o} cada {w}; no compra nada nuevo.', { o: openTxt(n), w: watch }) : tr('No compra nada nuevo hasta que pulses «Reanudar».')}</p></div>`;
   if (s.status !== 'running') return '';
   const full = n >= c.maxOpen, broke = s.balance < 0.01;
   const elapsed = Math.max(0, Date.now() - (s.lastScanAt || s.startedAt)), left = Math.max(0, t.scanMs - elapsed);
@@ -96,7 +97,7 @@ function nowStrip(s) {
   else if (broke) msg = `<b>${tr('Sin saldo libre.')}</b> ${tr('Espera a vender para volver a comprar.')}`;
   else msg = `<b>${left < 1500 ? tr('Buscando monedas ahora…') : tr('Próxima búsqueda en {t}', { t: fmtDuration(left) })}</b> ${n ? tr('· vigila {o} cada {w}', { o: openTxt(n), w: watch }) : tr('· busca cada {t} entre las más activas de Solana', { t: fmtDuration(t.scanMs) })}`;
   const bar = !full && !broke && !s.lastGuard ? `<span class="now-bar" aria-hidden="true"><i style="animation-duration:${t.scanMs}ms;animation-delay:-${Math.min(elapsed, t.scanMs)}ms"></i></span>` : '';
-  return `<div class="now${s.lastGuard ? ' rest' : ''}" role="status"><span class="pulse"></span><p>${msg}</p>${bar}</div>`;
+  return `<div data-tour="now" class="now${s.lastGuard ? ' rest' : ''}" role="status"><span class="pulse"></span><p>${msg}</p>${bar}</div>`;
 }
 
 // ---------- Gráfico del valor de la sesión, con las compras y ventas marcadas ----------
@@ -117,7 +118,7 @@ function valueChart(s, eqNow) {
   const buys = s.log.filter((l) => l.kind === 'buy').map((l) => `<i class="mk buy" style="left:${X(l.at)}%;top:${Y(valAt(l.at))}%" title="${esc(tr('Compra {s} · {v} SOL', { s: l.symbol, v: fmtSol(l.sol) }))}"></i>`);
   const sells = s.closed.map((x) => `<i class="mk sell ${x.pnlSol >= 0 ? 'up' : 'down'}" style="left:${X(x.closedAt)}%;top:${Y(valAt(x.closedAt))}%" title="${esc(tr('Vende {s} · {p}', { s: x.symbol, p: `${fmtSol(x.pnlSol, { sign: true })} SOL (${fmtPct(x.pnlPct, 1, { sign: true })})` }))}"></i>`);
   const few = pts.length < 3;
-  return `<figure class="vchart ${up ? 'up' : 'down'}" aria-label="${esc(tr('Valor de la sesión desde el inicio: {v} SOL', { v: fmtSol(eqNow) }))}">
+  return `<figure data-tour="chart" class="vchart ${up ? 'up' : 'down'}" aria-label="${esc(tr('Valor de la sesión desde el inicio: {v} SOL', { v: fmtSol(eqNow) }))}">
     <div class="vc-plot">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <line class="base" x1="0" x2="100" y1="${Y(c.budgetSol).toFixed(2)}" y2="${Y(c.budgetSol).toFixed(2)}"/>
@@ -142,7 +143,7 @@ function ledger(s) {
   const fees = s.closed.reduce((a, x) => a + (x.feesSol || 0), 0) + Object.values(s.positions).reduce((a, p) => a + (p.rtCostSol || 0), 0);
   return `<section class="ledger" aria-label="${esc(tr('Números de la sesión'))}">
     ${nowStrip(s)}
-    <dl>
+    <dl data-tour="numbers">
       <div><dt>${tr('Valor de la sesión')}</dt><dd class="num big">${fmtSol(eq)} <small>/ ${fmtSol(c.budgetSol)} SOL</small></dd></div>
       <div><dt>${tr('Resultado')}</dt><dd class="num ${tone(res)}">${fmtSol(res, { sign: true })} SOL <small>${fmtPct(resPct, 1, { sign: true })}</small></dd></div>
       <div><dt>${tr('Operaciones')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
@@ -150,7 +151,7 @@ function ledger(s) {
       <div><dt>${tr('Abiertas')}</dt><dd class="num">${nOpen} <small>/ ${c.maxOpen}</small></dd></div>
     </dl>
     ${valueChart(s, eq)}
-    <div class="lossmeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lossUsed * 100)}" aria-label="${esc(tr('Pérdida máxima de la sesión'))}">
+    <div class="lossmeter" data-tour="brake" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lossUsed * 100)}" aria-label="${esc(tr('Pérdida máxima de la sesión'))}">
       <span class="lm-track"><i style="width:${(lossUsed * 100).toFixed(1)}%" class="${lossUsed > 0.66 ? 'hot' : ''}"></i></span>
       <span class="lm-txt">${tr('Freno de pérdida: se para solo al {p}', { p: fmtPct(-c.maxLossPct, 0) })}</span>
     </div>
@@ -226,7 +227,7 @@ function brainPreview() {
   const ROW = 34, H = COUNCIL.length * ROW;
   const rows = COUNCIL.map((k) => `<li class="br pv"><span class="br-n">${tr(AGENTS[k].name)}</span><span class="br-f">${tr(BRIEF[k])}</span></li>`).join('');
   const lines = COUNCIL.map((k, i) => { const y = i * ROW + ROW / 2; return `<path class="ln pv" d="M0 ${y} C 40 ${y}, 40 ${H / 2}, 80 ${H / 2}" style="--i:${i}" pathLength="1"/>`; }).join('');
-  return `<section class="brains preview" aria-labelledby="pv-h">
+  return `<section class="brains preview" data-tour="council" aria-labelledby="pv-h">
     <header class="sec-h"><h2 id="pv-h">${tr('Así piensa: ocho cerebros, una decisión')}</h2></header>
     <p class="hint">${tr('Cada cerebro mira una cosa distinta y da su nota. Luego se juntan: solo compra si la nota final pasa el mínimo y ninguno veta.')}</p>
     <div class="bmap" style="--row:${ROW}px">
@@ -269,7 +270,7 @@ function brainMap(s) {
   const verdict = last
     ? `<div class="vd ${buy ? 'buy' : 'skip'}"><span class="vd-sym">${esc(last.symbol || '')}</span><b>${tr(buy ? 'Compra' : 'Descarta')}</b>${last.score != null && last.score > -1 ? `<span class="num vd-s">${tr('nota {s}', { s: last.score.toFixed(2) })}</span>` : ''}<span class="vd-r">${buy ? tr('{s} SOL', { s: fmtSol(last.sol) }) : say(last.reason)}</span><span class="vd-t num">${time(last.at)}</span></div>`
     : `<div class="vd wait"><b>${tr(s.status === 'running' ? 'Buscando…' : 'En pausa')}</b><span class="vd-r">${tr('La primera decisión sale en la primera búsqueda.')}</span></div>`;
-  return `<section class="brains${fresh ? ' fresh' : ''}" aria-labelledby="brains-h">
+  return `<section data-tour="brains" class="brains${fresh ? ' fresh' : ''}" aria-labelledby="brains-h">
     <header class="sec-h"><h2 id="brains-h">${tr('Cómo está pensando')}</h2>${f ? `<span class="muted sm">${tr('última búsqueda hace {t}', { t: fmtDuration(Math.max(0, Date.now() - f.at)) })}</span>` : ''}</header>
     ${s.lastGuard && s.status === 'running' ? `<p class="resting" role="status"><b>${tr('Descansando')}:</b> ${say(s.lastGuard)}. ${tr('Sigue vigilando las abiertas; vuelve a buscar solo.')}</p>` : ''}
     ${s.status === 'paused' ? `<p class="resting" role="status"><b>${tr('En pausa')}:</b> ${tr('no compra nada nuevo, pero sigue vigilando las abiertas.')}</p>` : ''}
@@ -285,7 +286,7 @@ function stream(s) {
   const want = (l) => filter === 'all' || (filter === 'trades' ? ['buy', 'sell', 'recap', 'halt'].includes(l.kind) : l.kind === 'skip');
   const rows = s.log.map((l, i) => [l, i]).filter(([l]) => want(l)).reverse().slice(0, 150);
   const seg = (k, t) => `<button role="tab" aria-selected="${filter === k}" data-act="filter" data-f="${k}">${tr(t)}</button>`;
-  return `<section class="stream">
+  return `<section class="stream" data-tour="log">
     <header class="sec-h">
       <h2>${tr('Registro de decisiones')}</h2>
       <div class="seg" role="tablist">${seg('all', 'Todo')}${seg('trades', 'Operaciones')}${seg('skip', 'Descartes')}</div>
@@ -316,7 +317,7 @@ function positions(s) {
       <div class="pos-f"><span>${tr('hace {t} · {r}', { t: fmtDuration(Date.now() - p.openedAt), r: esc(tr(p.route || '')) })}</span><button class="link" data-act="sell" data-key="${esc(p.key)}">${tr('Vender ya')}</button></div>
     </li>`;
   }).join('');
-  return `<section class="side-s"><h3>${tr('Posiciones abiertas')}</h3>${list.length ? `<ul class="plist">${rows}</ul>` : `<p class="empty sm">${tr('Ninguna. Solo entra cuando el consejo pasa de {m}.', { m: c.minScore.toFixed(2) })}</p>`}</section>`;
+  return `<section class="side-s" data-tour="positions"><h3>${tr('Posiciones abiertas')}</h3>${list.length ? `<ul class="plist">${rows}</ul>` : `<p class="empty sm">${tr('Ninguna. Solo entra cuando el consejo pasa de {m}.', { m: c.minScore.toFixed(2) })}</p>`}</section>`;
 }
 function recapCard(r) {
   const exits = Object.entries(r.exits || {}).map(([k, n]) => `${n} ${tr({ stop: 'por stop', tp: 'en objetivo', trail: 'por giro', time: 'por tiempo', halt: 'por freno', manual: 'a mano' }[k] || k)}`).join(' · ');
@@ -342,7 +343,7 @@ function costBox(cfg) {
   const how = cfg.costModel === 'padre'
     ? tr('Padre {f} + {t} SOL por orden', { f: fmtPct(cs.feePct ?? 1, 1), t: fmtSol((Number(cs.tipSol) || 0) + (Number(cs.priorityFee) || 0)) })
     : tr('wallet del bot: comisión del pool + ~{t} SOL de red por orden', { t: fmtSol(cs.priorityFee) });
-  return `<div class="cost ${bad ? 'bad' : rt > cfg.stopPct / 2 ? 'warn' : 'ok'}" data-ref="cost">
+  return `<div data-tour="cost" class="cost ${bad ? 'bad' : rt > cfg.stopPct / 2 ? 'warn' : 'ok'}" data-ref="cost">
     <p><b class="num">${fmtPct(rt, 1)}</b> ${tr('se va en comisiones en cada entrada de {s} SOL, solo por entrar y salir ({h}).', { s: fmtSol(size), h: how })}</p>
     <p class="muted">${tr('Para no perder, cada operación tiene que ganar de media más que eso. Un stop del {st} te cuesta en total un {tot}.', { st: fmtPct(-cfg.stopPct, 1), tot: fmtPct(-(cfg.stopPct + rt), 1) })}</p>
     ${bad ? `<p><b>${tr('Con este tamaño no comprará (máximo {m}): sube el saldo o el % por entrada.', { m: fmtPct(cfg.maxCostPct, 0) })}</b></p>` : ''}
@@ -355,7 +356,7 @@ function moneyPath() {
   const pct = Math.min(100, (g.trades / COPILOT_UNLOCK.trades) * 100);
   const step = !g.ok ? 1 : real?.config?.mode === 'auto' ? 3 : 2;
   const li = (n, t, d) => `<li class="${step > n ? 'done' : step === n ? 'now' : ''}"><b>${n}</b><div><strong>${tr(t)}</strong><span>${d}</span></div></li>`;
-  return `<section class="side-s copilot ${g.ok ? '' : 'locked'}">
+  return `<section class="side-s copilot ${g.ok ? '' : 'locked'}" data-tour="money">
     <h3>${tr('Camino al dinero real')}</h3>
     <ol class="path">
       ${li(1, 'Practicar', !g.ok ? `${tr('{t} de {n} operaciones cerradas, y en positivo tras comisiones', { t: g.trades, n: COPILOT_UNLOCK.trades })} · <span class="num ${tone(g.net)}">${fmtSol(g.net, { sign: true })} SOL</span>` : tr('Hecho: la práctica va en positivo.'))}
@@ -664,7 +665,7 @@ function intro(cfg, past) {
     <h2>${tr('Pon a prueba el bot')}</h2>
     <p class="lede">${tr('No tienes que pasarle monedas: al activarlo busca él solo entre las más activas de Solana, las filtra, las debate y decide. Practica con SOL de mentira y las mismas comisiones que pagaría de verdad; cuando vaya en positivo, se desbloquea el dinero real.')}</p>
     <form id="startForm" data-form="start" class="start">
-      <div class="q">
+      <div class="q" data-tour="budget">
         <label class="ql" for="budgetSol">${tr('¿Con cuánto practicas?')}</label>
         <p class="qh" id="budgetHint">${money?.solEur ? tr('Pon lo mismo que piensas meter de verdad. Hoy 1 SOL son {e}: 20 € son {s} SOL.', { e: `${money.solEur.toFixed(0)} €`, s: fmtSol(20 / money.solEur) }) : tr('Pon lo mismo que piensas meter de verdad.')}</p>
         <div class="budget-r">
@@ -676,15 +677,15 @@ function intro(cfg, past) {
       <fieldset class="q">
         <legend class="ql">${tr('¿A qué ritmo?')}</legend>
         ${!DESKTOP ? `<p class="qh">${tr('En Opera mira como mucho cada 30 s. En la app de escritorio, «Rápido» va de verdad rápido.')}</p>` : ''}
-        <div class="paces">${['calm', 'balanced', 'fast'].map((k) => paceRow(k, cfg)).join('')}</div>
+        <div class="paces" data-tour="paces">${['calm', 'balanced', 'fast'].map((k) => paceRow(k, cfg)).join('')}</div>
         ${btBlock()}
       </fieldset>
       ${costBox(cfg)}
-      <button class="btn primary big" type="submit">${tr('Arrancar práctica')}</button>
+      <button class="btn primary big" data-tour="start" type="submit">${tr('Arrancar práctica')}</button>
     </form>
     ${brainPreview()}
     <h3>${tr('Ten cuidado con')}</h3>
-    <ul class="care">${care.map((c) => `<li>${tr(c)}</li>`).join('')}</ul>
+    <ul class="care" data-tour="care">${care.map((c) => `<li>${tr(c)}</li>`).join('')}</ul>
     <details class="how" data-key="how"><summary>${tr('Cómo decide, paso a paso')}</summary>
       <ol class="flow">${steps.map(([n, w]) => `<li><b>${tr(n)}</b><span>${tr(w)}</span></li>`).join('')}</ol>
     </details>
@@ -702,6 +703,25 @@ function parseSol(v) {
   return Number.isFinite(n) ? n : null;
 }
 const budgetIn = () => parseSol($('input[name="budgetSol"][form="startForm"]')?.value);
+
+// ---------- Recorrido guiado ----------
+function tourCtx() {
+  const s = store?.session, live = !!s && ['running', 'paused'].includes(s.status);
+  const cfg = { ...BOT_DEFAULTS, ...((live ? s.config : store?.config) || {}) };
+  return {
+    live, paceName: PACE_TXT[cfg.pace]?.[0] || 'Equilibrado', scanSec: paceTimes(cfg, DESKTOP).scanMs / 1e3,
+    stopPct: cfg.stopPct, maxLossPct: cfg.maxLossPct, unlock: COPILOT_UNLOCK.trades,
+    councilNames: COUNCIL.map((k) => AGENTS[k].name),
+    paceList: [['Prudente', 'calm', 'calm'], ['Equilibrado', 'balanced', 'bal'], ['Rápido', 'fast', 'fast']].map(([n, k, c]) => [n, paceTimes({ pace: k }, DESKTOP).scanMs / 1e3, c]),
+  };
+}
+const tourMode = () => (store?.session && ['running', 'paused'].includes(store.session.status) ? 'live' : 'intro');
+function openTour() { startTour(tourMode(), tourCtx()); }
+// La primera vez en cada pantalla (antes de arrancar y con el bot en marcha) se abre solo.
+function maybeTour() {
+  if (navigator.webdriver || tourOpen() || tourSeen(tourMode())) return;
+  setTimeout(() => { if (!tourOpen() && !document.hidden) openTour(); }, 700);
+}
 
 // ---------- Pintar ----------
 function render() {
@@ -755,6 +775,7 @@ document.addEventListener('click', async (e) => {
   const a = b.dataset.act;
   if (a === 'toggle') { const id = b.dataset.id; open.has(id) ? open.delete(id) : open.add(id); render(); return; }
   if (a === 'filter') { filter = b.dataset.f; render(); return; }
+  if (a === 'tour') { openTour(); return; }
   if (a === 'lang') {
     const next = getLang() === 'en' ? 'es' : 'en';
     setLang(next); document.documentElement.lang = next;
@@ -914,7 +935,7 @@ let pending = null;
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local' || !ch[BOT_KEY]) return;
   store = ch[BOT_KEY].newValue || store;
-  clearTimeout(pending); pending = setTimeout(render, 120);
+  clearTimeout(pending); pending = setTimeout(() => { render(); maybeTour(); }, 120);
 });
 setInterval(render, 30e3);   // relojes («hace 3 min», «próximo resumen en…»)
 
@@ -925,6 +946,7 @@ setInterval(render, 30e3);   // relojes («hace 3 min», «próximo resumen en�
   const r = await send({ type: 'botState' });
   store = r.ok ? r.data : { config: BOT_DEFAULTS, session: null, past: [] };
   render();
+  maybeTour();
   loadReal();
   send({ type: 'botMoney' }).then((m) => { if (m.ok) { money = m.data; render(); } });
   send({ type: 'keysStatus' }).then((k) => { if (k.ok) { keys = k.data; render(); } });

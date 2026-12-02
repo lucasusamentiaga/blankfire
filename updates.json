@@ -3,6 +3,17 @@
     "ai": false
   },
   "releases": {
+    "1.30.0": {
+      "date": "2026-12-02",
+      "es": [
+        "Recorrido guiado por el bot: ilumina cada parte de la pantalla y la explica con un dibujo (cerebros, ritmo, comisiones, gráfico, freno, posiciones…)",
+        "Se abre solo la primera vez y puedes repetirlo cuando quieras con el botón «Recorrido» de arriba; flechas para moverte y Esc para salir"
+      ],
+      "en": [
+        "Guided tour of the bot: it highlights each part of the screen and explains it with a small drawing (brains, pace, fees, chart, brake, positions…)",
+        "It opens by itself the first time and you can replay it any time with the «Tour» button at the top; arrows to move, Esc to exit"
+      ]
+    },
     "1.29.4": {
       "date": "2026-12-02",
       "es": [

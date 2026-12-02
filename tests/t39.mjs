@@ -57,6 +57,26 @@ const store = () => sw.evaluate(() => chrome.storage.local.get('blankfireBot').t
 
 ok(/Pon a prueba el bot/.test(await pg.innerText('body')) && (await pg.locator('.flow li').count()) === 13 && (await pg.locator('.care li').count()) >= 5, 'sin sesión explica los 13 pasos (restricciones, filtros, 10 cerebros, ejecutor) y de qué tener cuidado');
 await pg.screenshot({ path: TDIR + 't39-intro-es.png', fullPage: true });
+
+// Recorrido guiado: se abre con el botón, avanza con flechas/botones, apunta a algo visible y se cierra con Esc.
+async function tourRun(tag, minSteps) {
+  await pg.click('[data-act="tour"]'); await pg.waitForTimeout(500);
+  const total = Number((await pg.locator('.tour-top .num').innerText()).split('/')[1]);
+  ok(total >= minSteps, `recorrido ${tag}: ${total} pasos`);
+  let shots = 0, bad = [];
+  for (let k = 0; k < total; k++) {
+    await pg.waitForTimeout(650);
+    const info = await pg.evaluate(() => { const c = document.querySelector('.tour-card').getBoundingClientRect(); const sp = document.querySelector('.tour-spot').getBoundingClientRect(); return { inView: c.top >= 0 && c.left >= 0 && c.bottom <= innerHeight + 1 && c.right <= document.documentElement.clientWidth + 1, center: document.querySelector('.tour').classList.contains('center'), spot: sp.width > 0 && sp.height > 0, overlap: !(c.right < sp.left || c.left > sp.right || c.bottom < sp.top || c.top > sp.bottom), h: document.querySelector('#tour-h').textContent }; });
+    if (!info.inView) bad.push('fuera: ' + info.h);
+    if (!info.center && !info.spot) bad.push('sin foco: ' + info.h);
+    if (shots < 30) { await pg.screenshot({ path: TDIR + `t39-tour-${tag}-${k + 1}.png` }); shots++; }
+    if (k < total - 1) await pg.keyboard.press('ArrowRight');
+  }
+  ok(!bad.length, `recorrido ${tag}: cada tarjeta se ve entera y apunta a algo ${bad.join(' | ')}`);
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(400);
+  ok((await pg.locator('.tour').count()) === 0, `recorrido ${tag}: Esc lo cierra`);
+}
+await tourRun('intro', 7);
 // Con poco saldo la ventana dice cuánto se va en comisiones y lo que hay que ganar para no perder.
 await pg.fill('input[name="budgetSol"][form="startForm"]', '0.13');
 await pg.waitForTimeout(150);
@@ -96,6 +116,7 @@ await pg.locator('.ev.k-buy .ev-row').first().click();
 await pg.waitForTimeout(300);
 ok((await pg.locator('.ev.k-buy .cr').count()) === 8 && /A favor/.test(await pg.locator('.ev.k-buy .debate2').innerText()) && (await pg.locator('.ev.k-buy .ck.ok').count()) >= 3 && (await pg.locator('.ev.k-buy .verify a').count()) === 4 && (await pg.locator('.ev.k-buy .route').count()) === 1, 'al pulsar la compra: una fila por cerebro (8: buscador, seguridad, estructura, wallets, tendencias, indicadores, sesgo, tamaño), el debate, la orden, el repaso plegado y los enlaces para comprobarlo');
 await pg.screenshot({ path: TDIR + 't39-live-es.png', fullPage: true });
+await tourRun('live', 10);
 
 // Stop duro: el precio cae un 9 %.
 T.GOOD.px *= 0.91;
