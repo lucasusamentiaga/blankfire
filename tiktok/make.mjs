@@ -95,6 +95,56 @@ async function makeVoice(text, lang, file) {
   return secs;
 }
 
+// ---------- Subtítulos a la vez que la voz ----------
+// Whisper da cuándo empieza cada palabra; el texto se toma del guion (sin faltas de oído) y se reparte por posición.
+function voiceWords(wav, lang, dir) {
+  const py = path.join(VB_DIR, 'backend', 'venv', 'Scripts', 'python.exe');
+  const out = path.join(dir, 'words.json');
+  if (process.env.BLANKFIRE_WORDS_JSON) return JSON.parse(fs.readFileSync(process.env.BLANKFIRE_WORDS_JSON, 'utf8'));   // pruebas
+  execFileSync(fs.existsSync(py) ? py : 'python', [path.join(HERE, 'words.py'), wav, out, lang], { stdio: 'inherit', windowsHide: true, timeout: 10 * 60e3 });
+  return JSON.parse(fs.readFileSync(out, 'utf8'));
+}
+export function alignScript(script, heard) {
+  const toks = String(script).split(/\s+/).filter(Boolean);
+  if (!heard.length || !toks.length) return [];
+  if (heard.length === toks.length) return toks.map((w, i) => ({ w, s: heard[i].s, e: heard[i].e }));
+  // Cada palabra del guion toma el tiempo de la palabra oída que ocupa la misma posición en el texto.
+  const pos = (arr) => { const tot = arr.reduce((a, x) => a + x.length + 1, 0); let c = 0; return arr.map((x) => { const p = (c + x.length / 2) / tot; c += x.length + 1; return p; }); };
+  const pt = pos(toks), ph = pos(heard.map((h) => h.w));
+  let j = 0, prev = 0;
+  return toks.map((w, i) => {
+    while (j + 1 < ph.length && Math.abs(ph[j + 1] - pt[i]) <= Math.abs(ph[j] - pt[i])) j++;
+    const s0 = Math.max(prev, heard[j].s); prev = s0;
+    return { w, s: s0, e: heard[j].e };
+  });
+}
+const assEsc = (t) => String(t).replace(/\\/g, '\\\\').replace(/[{}]/g, '');
+const assTime = (t) => { const c = Math.max(0, Math.round(t * 100)); const h = Math.floor(c / 360000), m = Math.floor(c / 6000) % 60, sec = Math.floor(c / 100) % 60; return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(c % 100).padStart(2, '0')}`; };
+// Frases cortas (máx. 3 palabras o 18 letras, cortando en los signos) y la palabra que suena, en amarillo.
+export function buildAss(toks, { offset = 0.25, endAt = Infinity } = {}) {
+  const chunks = []; let cur = [];
+  for (const t of toks) {
+    cur.push(t);
+    const chars = cur.reduce((a, x) => a + x.w.length + 1, 0);
+    if (cur.length >= 3 || chars >= 18 || /[.,:;!?¡¿]$/.test(t.w)) { chunks.push(cur); cur = []; }
+  }
+  if (cur.length) chunks.push(cur);
+  let ev = '';
+  // Todo en el reloj del vídeo (la voz entra con «offset»). Una frase sigue en pantalla hasta que empieza la
+  // siguiente (sin parpadeos), salvo en una pausa larga, donde se quita medio segundo después de la última palabra.
+  chunks.forEach((ch, ci) => {
+    const nextStart = chunks[ci + 1] ? chunks[ci + 1][0].s + offset : Infinity;
+    const chunkEnd = Math.min(nextStart, ch.at(-1).e + offset + 0.5, endAt);
+    ch.forEach((t, k) => {
+      const a = t.s + offset, b = k + 1 < ch.length ? ch[k + 1].s + offset : chunkEnd;
+      if (b - a < 0.04) return;
+      const txt = ch.map((x, i) => (i === k ? `{\\c&H3DB8F5&\\fscx106\\fscy106}${assEsc(x.w)}{\\c&HFFFFFF&\\fscx100\\fscy100}` : assEsc(x.w))).join(' ');
+      ev += `Dialogue: 0,${assTime(a)},${assTime(Math.min(b, endAt))},Voz,,0,0,0,,${txt}\n`;
+    });
+  });
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Voz,Outfit Thin ExtraBold,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,7,3,2,80,80,600,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${ev}`;
+}
+
 // ---------- Datos de ejemplo (nunca tu cuenta ni dinero real) ----------
 const SOL = 'So11111111111111111111111111111111111111112';
 const NOW = Date.now();
@@ -325,7 +375,7 @@ async function renderCards(idea, lang, dir) {
 }
 
 // ---------- Montaje ----------
-function compose({ frames, total }, cards, outFile, dir, voice = null) {
+function compose({ frames, total }, cards, outFile, dir, voice = null, subs = null) {
   // Fotogramas con su duración real (la grabación no va a ritmo fijo).
   const list = path.join(dir, 'frames.txt');
   let txt = '';
@@ -344,7 +394,8 @@ function compose({ frames, total }, cards, outFile, dir, voice = null) {
   const add = (png, a, b, fade = 0.25) => { inputs.push('-loop', '1', '-t', String(len), '-i', png); over.push({ i: over.length + 1, a, b, fade }); };
   add(cards.tag, 0.3, len - OUTRO);
   add(cards.hook, 0, HOOK, 0.2);
-  cards.beats.forEach((p, k) => add(p, beatStart + k * per + 0.15, beatStart + (k + 1) * per - 0.15));   // sin solaparse al cambiar de texto
+  // Con voz, los subtítulos siguen a la voz (karaoke) y sobran los textos fijos de en medio.
+  if (!subs) cards.beats.forEach((p, k) => add(p, beatStart + k * per + 0.15, beatStart + (k + 1) * per - 0.15));   // sin solaparse al cambiar de texto
   add(cards.out, len - OUTRO, len + 1, 0.3);
   // La miniatura, en el primer instante: TikTok la usa de portada por defecto.
   if (cards.cover) add(cards.cover, 0, 0.4, 0.01);
@@ -356,6 +407,14 @@ function compose({ frames, total }, cards, outFile, dir, voice = null) {
     fc += `[${o.i}:v]format=rgba,fade=t=in:st=${o.a.toFixed(2)}:d=${o.fade}:alpha=1,fade=t=out:st=${Math.max(o.a, o.b - o.fade).toFixed(2)}:d=${o.fade}:alpha=1[o${o.i}];`;
     fc += `[${last}][o${o.i}]overlay=0:0:enable='between(t,${o.a.toFixed(2)},${o.b.toFixed(2)})'[v${o.i}];`;
     last = `v${o.i}`;
+  }
+  if (subs) {
+    // libass con la fuente de la marca (copiada junto al .ass: rutas relativas, sin líos de «C:» en el filtro).
+    fs.mkdirSync(path.join(dir, 'fonts'), { recursive: true });
+    fs.copyFileSync(path.join(HERE, 'fonts', 'outfit-800.ttf'), path.join(dir, 'fonts', 'outfit-800.ttf'));
+    fs.writeFileSync(path.join(dir, 'subs.ass'), subs);
+    fc += `[${last}]ass=subs.ass:fontsdir=fonts[vs];`;
+    last = 'vs';
   }
   const audioIdx = over.length + 1;
   // Voz: entra a los 0,25 s, volumen de TikTok (−14 LUFS) y silencio hasta el final.
@@ -369,7 +428,7 @@ function compose({ frames, total }, cards, outFile, dir, voice = null) {
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', fc, '-map', `[${last}]`, '-map', voice ? '[aout]' : `${audioIdx}:a`,
       '-t', len.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-tune', 'animation', '-crf', '21',
       '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`, '-pix_fmt', 'yuv420p', '-profile:v', 'high',
-      '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true });
+      '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-movflags', '+faststart', outFile], { stdio: 'inherit', windowsHide: true, cwd: dir });
     if (fs.statSync(outFile).size <= MAX_BYTES * 1.08) break;
     kbps = Math.floor(kbps * 0.8);
   }
@@ -395,7 +454,14 @@ async function makeOne(idea, lang) {
     cards.cover = await renderCover(idea, lang, work, rec.frames[Math.floor(rec.frames.length * 0.45)].f);
     fs.mkdirSync(OUT, { recursive: true });
     const mp4 = path.join(OUT, `${name}.mp4`);
-    const secs = compose(rec, cards, mp4, work, voice);
+    let subs = null;
+    if (voice) {
+      const heard = voiceWords(voice, lang, work);
+      const toks = alignScript(idea[lang].voice, heard);
+      if (toks.length) subs = buildAss(toks, { offset: 0.25 });
+      log(`subtítulos: ${toks.length} palabras a la vez que la voz`);
+    }
+    const secs = compose(rec, cards, mp4, work, voice, subs);
     // Miniatura aparte, para subirla como portada en TikTok.
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', cards.cover, '-q:v', '3', path.join(OUT, `${name}.jpg`)], { windowsHide: true });
     fs.writeFileSync(path.join(OUT, `${name}.txt`), `${idea[lang].desc}\n`);
@@ -407,7 +473,7 @@ async function makeOne(idea, lang) {
 // La idea de cada día rota por la fecha (misma idea en ES y EN, con textos propios).
 const dayIndex = Math.floor(Date.now() / 864e5);
 let jobs = [];
-if (has('all')) jobs = IDEAS.flatMap((i) => [[i, 'es'], [i, 'en']]);
+if (has('all')) jobs = IDEAS.flatMap((i) => (arg('lang') ? [[i, arg('lang')]] : [[i, 'es'], [i, 'en']]));
 else if (arg('idea')) jobs = [[IDEAS.find((i) => i.id === arg('idea')), arg('lang', 'es')]];
 else { const i = IDEAS[dayIndex % IDEAS.length]; jobs = [[i, 'es'], [i, 'en']]; }
 if (jobs.some(([i]) => !i)) { console.error('No existe esa idea. Mira ideas.json.'); process.exit(1); }
