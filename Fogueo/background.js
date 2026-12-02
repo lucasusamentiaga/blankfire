@@ -1589,6 +1589,8 @@ function botClose(s, key, quote, sol, settings, exit, now) {
   s.closed.push({ symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, costSol: p.costSol, netSol, pnlSol, pnlPct, exit, ch, score: p.score, feesSol: p.rtCostSol ?? null, feat: p.feat || null });
   if (s.closed.length > 500) s.closed.splice(0, s.closed.length - 500);
   delete s.positions[key];
+  // La espera para volver a tocarla cuenta desde que la VENDE (no desde que la compró).
+  s.seen ||= {}; s.seen[p.addr] = now;
   pushLog(s, { kind: 'sell', symbol: p.symbol, addr: p.addr, exit, ch, pnlSol, pnlPct, mins: Math.round((now - p.openedAt) / 60e3) }, now);
 }
 

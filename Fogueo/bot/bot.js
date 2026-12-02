@@ -194,6 +194,8 @@ function brainMap(s) {
     : `<div class="vd wait"><b>${tr(s.status === 'running' ? 'Buscando…' : 'En pausa')}</b><span class="vd-r">${tr('La primera decisión sale en la primera búsqueda.')}</span></div>`;
   return `<section class="brains${fresh ? ' fresh' : ''}" aria-labelledby="brains-h">
     <header class="sec-h"><h2 id="brains-h">${tr('Cómo está pensando')}</h2>${f ? `<span class="muted sm">${tr('última búsqueda hace {t}', { t: fmtDuration(Math.max(0, Date.now() - f.at)) })}</span>` : ''}</header>
+    ${s.lastGuard && s.status === 'running' ? `<p class="resting" role="status"><b>${tr('Descansando')}:</b> ${say(s.lastGuard)}. ${tr('Sigue vigilando las abiertas; vuelve a buscar solo.')}</p>` : ''}
+    ${s.status === 'paused' ? `<p class="resting" role="status"><b>${tr('En pausa')}:</b> ${tr('no compra nada nuevo, pero sigue vigilando las abiertas.')}</p>` : ''}
     ${funnel}
     <div class="bmap" style="--row:${ROW}px">
       <ul class="blist" aria-label="${esc(tr('Qué opinó cada cerebro'))}">${rows}</ul>

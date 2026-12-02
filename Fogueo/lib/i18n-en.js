@@ -1921,4 +1921,7 @@ export const EN = {
   "{s} SOL": "{s} SOL",
   "La primera decisión sale en la primera búsqueda.": "The first decision comes with the first search.",
   "última búsqueda hace {t}": "last search {t} ago",
+  "Descansando": "Resting",
+  "Sigue vigilando las abiertas; vuelve a buscar solo.": "It keeps watching open positions and resumes searching on its own.",
+  "no compra nada nuevo, pero sigue vigilando las abiertas.": "it buys nothing new but keeps watching open positions.",
 };

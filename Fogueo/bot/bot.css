@@ -445,6 +445,8 @@ a.sym:hover { color: var(--fx-brand-hi); }
 
 /* ---------- Mapa de cerebros: embudo + cerebros que convergen en una decisión ---------- */
 .brains { margin-bottom: 40px; }
+.resting { margin-top: 12px; padding: 10px 14px; border-radius: var(--fx-r); background: var(--fx-brand-wash); color: var(--fx-ink); font-size: 13px; max-width: 75ch; text-wrap: pretty; }
+.resting b { color: var(--fx-brand-hi); }
 .funnel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .funnel li { position: relative; display: grid; gap: 1px; padding: 9px 16px 9px 14px; border-radius: var(--fx-r); background: var(--fx-raise); min-width: 104px; }
 .funnel li + li { margin-left: 14px; }

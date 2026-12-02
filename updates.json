@@ -3,6 +3,19 @@
     "ai": false
   },
   "releases": {
+    "1.29.2": {
+      "date": "2026-12-02",
+      "es": [
+        "Arreglado: el bot podía volver a comprar una moneda poco después de venderla (la espera contaba desde la compra, no desde la venta). Ahora la espera empieza al vender",
+        "Arreglado: con el mercado parado, el aviso «ninguna moneda pasó los filtros» se repetía en cada búsqueda y echaba fuera del registro las decisiones de verdad. Ahora es una sola fila con contador",
+        "«Cómo está pensando» avisa cuando el bot descansa (racha de pérdidas, SOL cayendo, hora mala) o está en pausa, para que no parezca atascado"
+      ],
+      "en": [
+        "Fixed: the bot could rebuy a coin shortly after selling it (the wait counted from the buy, not the sell). The wait now starts at the sell",
+        "Fixed: in a quiet market, «no coin passed the filters» repeated every search and pushed real decisions out of the log. It's now one row with a counter",
+        "«How it's thinking» now says when the bot is resting (losing streak, SOL falling, bad hour) or paused, so it doesn't look stuck"
+      ]
+    },
     "1.29.1": {
       "date": "2026-12-02",
       "es": [

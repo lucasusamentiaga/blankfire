@@ -7,13 +7,14 @@ import { pathToFileURL } from 'node:url';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); };
 const ROOT = new URL('../Fogueo/', import.meta.url);
 // Reloj y azar controlados: misma semilla, mismo resultado.
-let seed = 42; const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+let seed = Number(process.env.BF_SEED || 42); const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
 let clock = Date.UTC(2026, 10, 20, 9, 0); const realNow = Date.now;
 Date.now = () => clock;
 const SOL = 'So11111111111111111111111111111111111111112';
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const mint = (i) => { let s = ''; for (let k = 0; k < 40; k++) s += B58[(i * 7 + k * 13) % 58]; return s + 'pump'; };
-const newCoins = () => Array.from({ length: 14 }, (_, i) => ({ addr: mint(i + 1), sym: 'C' + i, px: 0.0001 * (1 + rnd() * 9), liq: 30000 + rnd() * 150000, born: clock - (1 + rnd() * 40) * 3600e3, h1: 0, risk: rnd() < 0.25 }));
+let gen = 0;
+const newCoins = () => (gen++, Array.from({ length: 14 }, (_, i) => ({ addr: mint(i + 1 + gen * 20), sym: 'C' + i, px: 0.0001 * (1 + rnd() * 9), liq: 30000 + rnd() * 150000, born: clock - (1 + rnd() * 40) * 3600e3, h1: 0, risk: rnd() < 0.25 })));
 let coins = newCoins();
 let rcDown = false, dsDown = false;
 function step() {
@@ -49,6 +50,8 @@ globalThis.fetch = async (url) => {
     return json({ risks: c?.risk ? [{ name: 'Freeze Authority still enabled', level: 'danger', value: '' }] : [], score_normalised: c?.risk ? 80 : 5, lpLockedPct: 100 });
   }
   if (u.includes('geckoterminal')) {
+    if (u.includes('trending_pools')) return json({ data: coins.slice(3, 9).map((c) => ({ relationships: { base_token: { data: { id: 'solana_' + c.addr } } } })) });
+    if (u.includes('new_pools')) return json({ data: coins.slice(11).map((c) => ({ relationships: { base_token: { data: { id: 'solana_' + c.addr } } } })) });
     if (u.includes('/pools?')) { const c = coins.find((x) => u.includes(x.addr)); return json({ data: c ? [{ attributes: { address: 'P' + c.addr.slice(1) } }] : [] }); }
     if (u.includes('/ohlcv/')) { const c = coins.find((x) => u.includes(x.addr.slice(1))); const base = c ? c.px : 1; const rows = Array.from({ length: 60 }, (_, i) => { const p = base * (1 + (rnd() - 0.5) * 0.1); return [Math.floor(clock / 1000) - (60 - i) * 60, p, p * 1.02, p * 0.98, p * (1 + (rnd() - 0.5) * 0.02), 100 + rnd() * 900]; }); return json({ data: { attributes: { ohlcv_list: rows.reverse() } } }); }
     return json({}, 404);
@@ -79,13 +82,32 @@ function check(s, label) {
   if (s.closed.some((c) => !Number.isFinite(c.pnlSol) || !Number.isFinite(c.netSol))) errs.push('resultado no numérico');
   if (open.some((p) => !(p.costSol > 0) || !(p.qty > 0) || !(p.entryPrice > 0))) errs.push('posición rota');
   if (new Set(open.map((p) => p.addr)).size !== open.length) errs.push('misma moneda abierta dos veces');
+  // Nada de NaN / Infinity escondido en la sesión (rompería cuentas y pantalla).
+  const bad = []; (function walk(o, at) { if (bad.length > 2) return; if (typeof o === 'number' && !Number.isFinite(o)) bad.push(at); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) walk(v, at + '.' + k); })(s, 's');
+  if (bad.length) errs.push('número roto en ' + bad.join(', '));
+  // Tamaño: ninguna entrada pasa del % máximo (más la comisión de red).
+  const max = (s.config.budgetSol * s.config.sizePct) / 100;
+  const big = [...open, ...s.closed].find((p) => p.costSol > max * 1.02 + 0.003);
+  if (big) errs.push(`entrada de ${big.costSol} SOL > máximo ${max}`);
+  // Embudo coherente: vistas ≥ pasan ≥ debate ≥ compradas.
+  const f = s.lastScan;
+  if (f && !(f.seen >= f.pass && f.pass >= f.debated && f.debated >= f.bought && f.bought >= 0)) errs.push('embudo incoherente ' + JSON.stringify(f));
+  // Cada compra lleva a los ocho cerebros y el de tamaño cuadra con lo invertido.
+  for (const l of s.log.filter((x) => x.kind === 'buy')) {
+    const miss = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'size'].filter((k) => !l.agents?.[k]);
+    if (miss.length) { errs.push('compra sin cerebros: ' + miss.join(',')); break; }
+    if (!(l.agents.size.sizeSol <= max + 1e-9)) { errs.push('el cerebro de tamaño pidió más del máximo'); break; }
+  }
+  // Pérdida máxima: con el valor por debajo del freno, la sesión tiene que estar parada.
+  const eq = s.balance + open.reduce((a, p) => a + (p.valueSol ?? p.costSol), 0);
+  if ((eq / s.config.budgetSol - 1) * 100 < -s.config.maxLossPct - 3 && s.status !== 'halted') errs.push(`pierde ${((eq / s.config.budgetSol - 1) * 100).toFixed(1)} % y no se ha parado`);
   return errs;
 }
 
 for (const pace of ['calm', 'balanced', 'fast']) {
   await page({ type: 'botStop' });
   coins = newCoins();   // cada ritmo con un mercado nuevo
-  const st = await page({ type: 'botStart', config: { budgetSol: 1, pace, usePace: true } });
+  const st = await page({ type: 'botStart', config: { budgetSol: Number(process.env.BF_BUDGET || 1), pace, usePace: true } });
   if (!st.ok) { ok(false, `${pace}: arranca (${st.error})`); continue; }
   const watch = { calm: 30, balanced: 15, fast: 5 }[pace] * 1000;
   const N = pace === 'fast' ? 2400 : 1200;
@@ -116,8 +138,20 @@ for (const pace of ['calm', 'balanced', 'fast']) {
   ok(s.log.filter((l) => l.kind === 'info').length < 60, `${pace}: los avisos repetidos no llenan el registro`);
   ok(problems.length === 0, `${pace}: las cuentas cuadran siempre ${problems.slice(0, 2).join(' | ')}`);
   ok(s.closed.length > 0, `${pace}: llega a operar`);
-  ok(!s.closed.some((c) => coins.find((x) => x.addr === c.addr)?.risk), `${pace}: nunca compra una moneda con autoridad de congelar`);
+  const riskyBuy = s.closed.find((c) => coins.find((x) => x.addr === c.addr)?.risk);
+  if (riskyBuy && process.env.BF_DEBUG) { const l = s.log.find((x) => x.kind === 'buy' && x.addr === riskyBuy.addr); console.log('  compra arriesgada:', riskyBuy.symbol, new Date(riskyBuy.openedAt).toISOString(), JSON.stringify(l?.agents?.safety || null).slice(0, 400)); }
+  ok(!riskyBuy, `${pace}: nunca compra una moneda con autoridad de congelar`);
   ok(maxJson < 3e6, `${pace}: lo guardado no crece sin límite (${Math.round(maxJson / 1024)} KB)`);
+  // Enfriamiento: tras cerrar una moneda, no la vuelve a comprar hasta pasado el tiempo de espera.
+  const buys = [...s.closed.map((c) => ({ addr: c.addr, at: c.openedAt })), ...Object.values(s.positions).map((p) => ({ addr: p.addr, at: p.openedAt }))];
+  const rebuy = s.closed.find((c) => buys.some((b) => b.addr === c.addr && b.at > c.closedAt && b.at - c.closedAt < s.config.cooldownMin * 60e3 - 1));
+  ok(!rebuy, `${pace}: no repite una moneda antes de ${s.config.cooldownMin} min ${rebuy ? rebuy.symbol : ''}`);
+  // Tiempo máximo: lo que salió por tiempo llevaba al menos ese tiempo, y nada se queda abierto sin fin estando quieto.
+  const early = s.closed.find((c) => c.exit === 'time' && c.closedAt - c.openedAt < s.config.maxHoldMin * 60e3);
+  ok(!early, `${pace}: la salida por tiempo nunca llega antes de ${s.config.maxHoldMin} min`);
+  const tps = s.closed.filter((c) => c.exit === 'tp');
+  ok(tps.every((c) => c.ch == null || c.ch >= s.config.tpPct - 1e-6), `${pace}: «objetivo cumplido» solo con el precio en el objetivo`);
+  ok(s.closed.every((c) => Math.abs(c.pnlSol - (c.netSol - c.costSol)) < 1e-9), `${pace}: resultado = lo que entra − lo que costó, en todas`);
   const stops = s.closed.filter((c) => c.exit === 'stop');
   ok(stops.every((c) => c.ch <= -s.config.stopPct + 1e-9 || c.ch < 0), `${pace}: los stops salen en pérdida, nunca en ganancia`);
 }

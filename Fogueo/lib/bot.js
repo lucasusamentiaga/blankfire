@@ -679,10 +679,18 @@ export function lossHit(session, equity) {
 export function pushLog(session, entry, now = Date.now()) {
   // Avisos repetidos seguidos («ninguna pasó los filtros»…) se juntan en una fila: en ritmo Rápido
   // llenarían el registro en minutos y echarían fuera las decisiones que importan.
-  const last = session.log.at(-1);
-  if (entry.kind === 'info' && last?.kind === 'info' && last.reason?.t === entry.reason?.t && !entry.symbol && !last.symbol) {
-    last.at = now; last.times = (last.times || 1) + 1; last.reason = entry.reason;
-    return;
+  // Busca el mismo aviso unas filas atrás (los descartes de en medio no cuentan), siempre que desde entonces
+  // no haya pasado nada importante (compra, venta, freno…); si está, se sube al final como una sola fila.
+  if (entry.kind === 'info' && !entry.symbol) {
+    for (let i = session.log.length - 1, n = 0; i >= 0 && n < 40; i--, n++) {
+      const l = session.log[i];
+      if (['buy', 'sell', 'halt', 'start', 'stop', 'recap'].includes(l.kind)) break;
+      if (l.kind === 'info' && !l.symbol && l.reason?.t === entry.reason?.t) {
+        session.log.splice(i, 1);
+        session.log.push({ ...l, at: now, times: (l.times || 1) + 1, reason: entry.reason });
+        return;
+      }
+    }
   }
   session.log.push({ at: now, ...entry });
   if (session.log.length > LOG_MAX) session.log.splice(0, session.log.length - LOG_MAX);
