@@ -3,6 +3,21 @@
     "ai": false
   },
   "releases": {
+    "1.29.0": {
+      "date": "2026-12-02",
+      "es": [
+        "El bot piensa con cerebros separados que luego se juntan: Buscador (de dónde salió y en qué puesto quedó), Seguridad, Estructura, Wallets, Tendencias, Indicadores, Sesgo del mercado y Tamaño",
+        "Nuevo cerebro de Sesgo: mira el ánimo del día (SOL, cuántas monedas suben, cómo le va al bot). Con el mercado en contra entra con menos y exige más nota",
+        "Nuevo cerebro de Tamaño: decide cuánto de tu entrada máxima usar según la convicción, la urgencia, el mercado y la liquidez. Nunca pasa del % que elegiste",
+        "Más rápido: las monedas se piden todas a la vez y las cuatro finalistas se investigan en paralelo"
+      ],
+      "en": [
+        "The bot thinks with separate brains that then merge: Scout (where the coin came from and its rank), Safety, Structure, Wallets, Trends, Indicators, Market bias and Size",
+        "New Bias brain: reads the day's mood (SOL, how many coins rise, how the bot is doing). With the market against it, it enters smaller and demands a higher score",
+        "New Size brain: decides how much of your max entry to use from conviction, urgency, market and liquidity. Never above the % you chose",
+        "Faster: coins are fetched all at once and the four finalists are researched in parallel"
+      ]
+    },
     "1.28.0": {
       "date": "2026-12-02",
       "es": [

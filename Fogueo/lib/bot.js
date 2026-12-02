@@ -557,13 +557,81 @@ export function councilScore({ smarts, trends, debate }) {
   for (const [k, a] of Object.entries({ smarts, trends, debate })) if (a && a.score != null) { s += a.score * WEIGHTS[k]; w += WEIGHTS[k]; }
   return w ? s / w : null;
 }
-export function decide({ smarts, trends, debate, router }, cfg) {
+export function decide({ smarts, trends, debate, router, bias }, cfg) {
   const score = councilScore({ smarts, trends, debate });
   if (debate?.veto) return { action: 'skip', score: -1, reason: debate.veto };
   if (score == null) return { action: 'skip', score, reason: note('los agentes no tienen datos suficientes') };
-  if (score < cfg.minScore) return { action: 'skip', score, reason: note('nota del consejo {s} (mínimo {m})', { s: score.toFixed(2), m: cfg.minScore.toFixed(2) }) };
+  // El cerebro de sesgo sube o baja el listón según el día (nunca por debajo de 0,15).
+  const min = Math.max(0.15, cfg.minScore + (bias?.minAdj || 0));
+  if (score < min) return { action: 'skip', score, reason: note('nota del consejo {s} (mínimo {m})', { s: score.toFixed(2), m: min.toFixed(2) }) };
   if (!router?.ok) return { action: 'skip', score, reason: router?.notes?.[0] || note('sin ruta') };
   return { action: 'buy', score, reason: note('nota del consejo {s}', { s: score.toFixed(2) }) };
+}
+
+// ---------- Cerebro «Buscador» ----------
+// Resume cómo llegó la moneda hasta aquí: de qué lista salió (actividad real o anuncio), cuántos filtros pasó
+// y en qué puesto quedó entre las que los pasaron.
+export function scoutAgent({ src = null, rank = 1, of = 1, seen = 0 } = {}) {
+  const notes = [];
+  const SRC = { hot5: 'entre las más activas de Solana en los últimos 5 min', hot1: 'entre las más activas de Solana en la última hora', new: 'recién creada', cto: 'la comunidad tomó el control tras irse el creador', profile: 'con perfil en DexScreener', boost: 'paga promoción en DexScreener' };
+  if (src && SRC[src]) notes.push(note(SRC[src]));
+  notes.push(note('puesto {r} de {n} que pasan los filtros (de {s} vistas)', { r: rank, n: of, s: seen }));
+  // Ser la mejor de muchas vale más que ser la única que pasa.
+  const score = clamp(0.5 - (rank - 1) / Math.max(1, of) * 0.6 + (src === 'hot5' ? 0.2 : src === 'hot1' ? 0.1 : src === 'boost' ? -0.15 : 0), -1, 1);
+  return { id: 'scout', score, notes };
+}
+
+// ---------- Cerebro «Sesgo» (el ánimo del mercado) ----------
+// No mira una moneda: mira el día. SOL, cuántas de las monedas vistas suben, y cómo le va al bot últimamente.
+// Devuelve un multiplicador para el tamaño y un ajuste de la nota mínima: con viento en contra, menos y más exigente.
+export function biasAgent({ solH1 = null, solH24 = null, pairs = [], closed = [] } = {}) {
+  const notes = [];
+  let score = 0;
+  const ch = pairs.map((p) => num(p?.priceChange?.h1)).filter(Number.isFinite);
+  const heat = ch.length >= 8 ? ch.filter((x) => x > 0).length / ch.length : null;
+  if (heat != null) {
+    notes.push(note('suben {p} de las monedas vistas en la última hora', { p: pctAbs(heat * 100, 0) }));
+    score += clamp((heat - 0.5) * 1.6, -0.5, 0.5);
+  }
+  if (Number.isFinite(solH1)) {
+    if (solH1 <= -1.5) { score -= 0.3; notes.push(note('SOL cae {v} en una hora', { v: pctTxt(solH1, 1) })); }
+    else if (solH1 >= 1.5) { score += 0.15; notes.push(note('SOL sube {v} en una hora', { v: pctTxt(solH1, 1) })); }
+  }
+  if (Number.isFinite(solH24) && solH24 <= -6) { score -= 0.2; notes.push(note('SOL cae {v} en 24 h', { v: pctTxt(solH24, 1) })); }
+  const last = closed.slice(-5);
+  if (last.length >= 3) {
+    const wins = last.filter((c) => c.pnlSol > 0).length;
+    if (wins === 0) { score -= 0.25; notes.push(note('sus últimas {n} operaciones perdieron', { n: last.length })); }
+    else if (wins >= last.length - 1) { score += 0.1; notes.push(note('{w} de sus últimas {n} operaciones ganaron', { w: wins, n: last.length })); }
+  }
+  score = clamp(score, -1, 1);
+  if (!notes.length) notes.push(note('sin señales claras del mercado: tamaño y listón normales'));
+  const mult = Math.round(clamp(1 + score * 0.5, 0.5, 1.25) * 100) / 100;
+  const minAdj = Math.round(clamp(-score * 0.1, -0.05, 0.1) * 100) / 100;
+  if (mult < 1) notes.push(note('entra con {p} del tamaño normal y exige más nota', { p: pctAbs(mult * 100, 0) }));
+  else if (mult > 1) notes.push(note('mercado a favor: entra con {p} del tamaño normal', { p: pctAbs(mult * 100, 0) }));
+  return { id: 'bias', score, mult, minAdj, heat, notes };
+}
+
+// ---------- Cerebro «Tamaño» (cuánto comprar) ----------
+// El % del saldo que elegiste es el MÁXIMO por entrada. Este cerebro decide cuánto de ese máximo usar según:
+// convicción (nota de los demás), urgencia (si se está moviendo ya), ánimo del mercado y lo que aguanta la liquidez.
+export function sizerAgent({ session, score = 0, pair = null, bias = null, solUsd = null } = {}) {
+  const c = session.config, notes = [];
+  const max = (c.budgetSol * c.sizePct) / 100;
+  const conv = clamp(0.55 + (score - c.minScore) / Math.max(0.05, 1 - c.minScore) * 0.9, 0.5, 1.1);
+  const m5 = num(pair?.priceChange?.m5), h1 = num(pair?.priceChange?.h1);
+  let urg = 1;
+  if (Number.isFinite(m5) && Number.isFinite(h1) && m5 > 3 && m5 < 20 && h1 > 0) { urg = 1.1; notes.push(note('se está moviendo ahora (+{v} en 5 min): más urgencia', { v: pctAbs(m5, 1) })); }
+  else if (Number.isFinite(m5) && Math.abs(m5) < 0.5) { urg = 0.85; notes.push(note('quieta en los últimos 5 min: sin prisa, entra con menos')); }
+  const bm = Math.min(1, bias?.mult ?? 1);
+  const f = clamp(conv * urg * bm, 0.3, 1);
+  let size = max * f;
+  notes.unshift(note('usa {p} de tu entrada máxima ({m} SOL): convicción {c}, urgencia {u}, mercado {k}', { p: pctAbs(f * 100, 0), m: `S:${max}`, c: pctAbs(conv * 100, 0), u: pctAbs(urg * 100, 0), k: pctAbs(bm * 100, 0) }));
+  const liqSol = Number.isFinite(num(pair?.liquidity?.usd)) && solUsd ? num(pair.liquidity.usd) / solUsd : null;
+  if (liqSol && size > liqSol * 0.01) { size = liqSol * 0.01; notes.push(note('limitada al 1 % de la liquidez ({l} SOL)', { l: `S:${size}` })); }
+  size = Math.min(session.balance, Math.max(0.01, Math.floor(size * 1e4) / 1e4));
+  return { id: 'size', score: clamp((f - 0.65) * 2, -1, 1), sizeSol: size, notes };
 }
 
 // Tamaño de la siguiente entrada: % del saldo de la sesión, nunca más de lo que queda.

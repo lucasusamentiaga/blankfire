@@ -23,9 +23,12 @@ const AGENTS = {
   safety: { name: 'Seguridad', what: 'Informe de RugCheck: autoridades, holders, liquidez bloqueada, historial del creador' },
   ind: { name: 'Indicadores', what: 'Velas de 1 min: distancia a su media, RSI, picos de volumen y vuelta a la media' },
   struct: { name: 'Estructura', what: 'Volumen real o inflado, presión compradora en 5 min, 1 h y 6 h, fase y edad' },
+  scout: { name: 'Buscador', what: 'De dónde salió la moneda (actividad real o anuncio) y en qué puesto quedó tras los filtros' },
+  bias: { name: 'Sesgo del mercado', what: 'El ánimo del día: SOL, cuántas monedas suben y cómo le va al bot. Sube o baja el tamaño y el listón' },
+  size: { name: 'Tamaño', what: 'Cuánto comprar: saldo, convicción, urgencia, ánimo del mercado y liquidez' },
 };
-const AGENT_ORDER = ['safety', 'struct', 'smarts', 'trends', 'ind', 'debate', 'router'];
-const COUNCIL = ['safety', 'struct', 'smarts', 'trends', 'ind'];   // los que opinan (el debate los junta)
+const AGENT_ORDER = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'debate', 'size', 'router'];
+const COUNCIL = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'size'];   // cerebros separados (el debate y la orden los juntan)
 
 // Números marcados por lib/bot.js («%+:12.5», «%:3», «$:15000») → texto en el idioma actual.
 function fmtVar(v) {

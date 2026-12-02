@@ -42,6 +42,22 @@ const { screenToken } = await import('../Fogueo/lib/screen.js');
 const sc = screenToken({ top10: 20, creator: serial });
 ok(sc.checks.some((c) => c.id === 'devDead' && c.level === 'bad') && sc.verdict === 'avoid', 'el panel de Padre marca «Monedas muertas del dev» y dice Evitar');
 
+// --- Cerebros nuevos: buscador, sesgo y tamaño
+const { scoutAgent, biasAgent, sizerAgent } = await import('../Fogueo/lib/bot.js');
+ok(scoutAgent({ src: 'hot5', rank: 1, of: 10, seen: 80 }).score > scoutAgent({ src: 'boost', rank: 1, of: 10, seen: 80 }).score, 'buscador: actividad real puntúa más que un anuncio pagado');
+ok(scoutAgent({ rank: 1, of: 10 }).score > scoutAgent({ rank: 4, of: 10 }).score, 'buscador: la primera de la lista puntúa más que la cuarta');
+const mkH = (h1) => ({ priceChange: { h1 } });
+const cold = biasAgent({ solH1: -2, pairs: Array.from({ length: 10 }, (_, i) => mkH(i < 2 ? 5 : -5)), closed: [{ pnlSol: -1 }, { pnlSol: -1 }, { pnlSol: -1 }] });
+const warm = biasAgent({ solH1: 2, pairs: Array.from({ length: 10 }, (_, i) => mkH(i < 8 ? 5 : -5)), closed: [] });
+ok(cold.mult < 1 && cold.minAdj > 0 && warm.mult >= 1 && warm.minAdj <= 0, `sesgo: mercado frío reduce tamaño (${cold.mult}) y sube el listón (+${cold.minAdj}); caliente no recorta (${warm.mult})`);
+const sesZ = { config: { budgetSol: 1, sizePct: 20, minScore: 0.3 }, balance: 1 };
+const big = sizerAgent({ session: sesZ, score: 0.9, pair: { priceChange: { m5: 5, h1: 10 }, liquidity: { usd: 1e6 } }, bias: warm, solUsd: 140 });
+const small = sizerAgent({ session: sesZ, score: 0.31, pair: { priceChange: { m5: 0.1, h1: 1 }, liquidity: { usd: 1e6 } }, bias: cold, solUsd: 140 });
+ok(big.sizeSol <= 0.2 + 1e-9 && big.sizeSol > small.sizeSol && small.sizeSol >= 0.01, `tamaño: nunca pasa tu % máximo (${big.sizeSol} ≤ 0.2) y con poca convicción y mercado frío entra con menos (${small.sizeSol})`);
+
+ok(sizerAgent({ session: sesZ, score: 0.9, pair: { liquidity: { usd: 3000 } }, solUsd: 100 }).sizeSol <= 0.3 + 1e-9 && sizerAgent({ session: sesZ, score: 0.9, pair: { liquidity: { usd: 3000 } }, solUsd: 100 }).sizeSol >= 0.01, 'tamaño: con 30 SOL de liquidez no pasa de 0,3 SOL');
+ok(sizerAgent({ session: { ...sesZ, balance: 0.05 }, score: 0.9, solUsd: 100 }).sizeSol <= 0.05, 'tamaño: nunca más de lo que queda de saldo');
+
 // --- Indicadores
 ok(rsi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) === 100, 'RSI de una subida limpia = 100');
 ok(rsi([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]) === 50, 'RSI plano = 50');

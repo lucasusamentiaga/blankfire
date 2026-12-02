@@ -8,7 +8,7 @@ import { tr, setLang } from './lib/i18n.js';
 import { analyzeCopies, analyzeChart } from './lib/shield.js';
 import {
   BOT_KEY, BOT_DEFAULTS, RECAP_MS, EXIT_TEXT, cleanConfig, freshSession, filterPair, smartsAgent, trendsAgent, debateAgent,
-  routerAgent, councilScore, decide, entrySize, exitReason, sessionEquity, lossHit, pushLog, makeRecap, metaWords,
+  routerAgent, scoutAgent, biasAgent, sizerAgent, councilScore, decide, entrySize, exitReason, sessionEquity, lossHit, pushLog, makeRecap, metaWords,
   cleanCopilot, copilotGate, signalsToday, COPILOT_DEFAULTS,
   safetyAgent, indicators, indicatorAgent, guardrails, checklist,
   costSettings, paceTimes, applyPace,
@@ -1597,13 +1597,20 @@ async function botScan(s, settings, sol, now, store = {}) {
   const { addrs, src, boosted } = await discoverAddrs(90);
   if (!addrs.length) { pushLog(s, { kind: 'info', reason: { t: 'DexScreener y GeckoTerminal no han respondido: vuelve a mirar en {m}', v: { m: fmtDurationTxt(paceTimes(s.config, DESKTOP).scanMs) } } }, now); return; }
   s.lastScanCount = addrs.length;
-  const raw = [];
-  for (let i = 0; i < addrs.length; i += 30) raw.push(...(await getJson(`${DS}/tokens/v1/solana/${addrs.slice(i, i + 30).join(',')}`).catch(() => [])));
-  const pairs = botBestPairs(raw);
+  // Todo a la vez (antes iba de 30 en 30, una petición tras otra): la búsqueda tarda lo que la más lenta.
+  const batches = [];
+  for (let i = 0; i < addrs.length; i += 30) batches.push(getJson(`${DS}/tokens/v1/solana/${addrs.slice(i, i + 30).join(',')}`).catch(() => []));
+  const [lists, solPair, tracked] = await Promise.all([
+    Promise.all(batches),
+    getJson(`${DS}/tokens/v1/solana/${SOL_MINT}`).then((l) => (Array.isArray(l) ? l : []).filter((p) => /USD/.test(p?.quoteToken?.symbol || '')).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0]).catch(() => null),
+    trackedBuys().catch(() => ({})),
+  ]);
+  const pairs = botBestPairs(lists.flat());
   const meta = metaWords(pairs);
   // Restricciones antes de mirar nada: racha de pérdidas, SOL cayendo, horas malas.
-  const solPair = await getJson(`${DS}/tokens/v1/solana/${SOL_MINT}`).then((l) => (Array.isArray(l) ? l : []).filter((p) => /USD/.test(p?.quoteToken?.symbol || '')).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0]).catch(() => null);
-  const solH1 = Number(solPair?.priceChange?.h1);
+  const solH1 = Number(solPair?.priceChange?.h1), solH24 = Number(solPair?.priceChange?.h24);
+  // Cerebro de sesgo: el ánimo del día (SOL, cuántas suben, cómo le va al bot). Uno por búsqueda, vale para todas.
+  const bias = biasAgent({ solH1: Number.isFinite(solH1) ? solH1 : null, solH24: Number.isFinite(solH24) ? solH24 : null, pairs, closed: s.closed });
   const past = store.pastClosed || [];
   const stopNote = guardrails(s, { now, solH1: Number.isFinite(solH1) ? solH1 : null, tzOffsetMin: new Date(now).getTimezoneOffset(), pastClosed: past });
   if (stopNote) {
@@ -1613,7 +1620,6 @@ async function botScan(s, settings, sol, now, store = {}) {
   }
   s.lastGuard = null;
   const held = Object.fromEntries(Object.values(s.positions).map((p) => [p.addr, true]));
-  const tracked = await trackedBuys().catch(() => ({}));
   s.skipSeen ||= {};
   const keep = [];
   for (const pair of pairs) {
@@ -1637,23 +1643,29 @@ async function botScan(s, settings, sol, now, store = {}) {
   keep.sort((a, b) => b.pre - a.pre);
   let slots = s.config.maxOpen - Object.keys(s.positions).length;
   // Solo las cuatro mejores pasan al debate (cada una cuesta peticiones del escudo y de RugCheck).
-  for (const c of keep.slice(0, 4)) {
+  // Las cuatro se investigan a la vez; luego se decide en orden, de la mejor a la peor.
+  const top = keep.slice(0, 4);
+  const intel = await Promise.all(top.map((c) => Promise.all([
+    shieldFor({ mint: c.pair.baseToken.address, name: c.pair.baseToken.name, symbol: c.pair.baseToken.symbol, createdAt: c.pair.pairCreatedAt, mcUsd: Number(c.pair.marketCap ?? c.pair.fdv) || 0 }).catch(() => null),
+    rugcheckFor(c.pair.baseToken.address).catch(() => null),
+  ])));
+  for (const [ci, c] of top.entries()) {
     const { pair, smarts, trends } = c, addr = pair.baseToken.address;
-    const [shield, rc] = await Promise.all([
-      shieldFor({ mint: addr, name: pair.baseToken.name, symbol: pair.baseToken.symbol, createdAt: pair.pairCreatedAt, mcUsd: Number(pair.marketCap ?? pair.fdv) || 0 }).catch(() => null),
-      rugcheckFor(addr).catch(() => null),
-    ]);
+    const [shield, rc] = intel[ci];
+    const scout = scoutAgent({ src: src.get(addr), rank: ci + 1, of: keep.length, seen: pairs.length });
     const safety = safetyAgent(rc, { need: s.config.filters.needSafety });
     const ind = indicatorAgent(shield?.chart?.ind || null);
     const struct = structureAgent(pair, { now });
     const debate = debateAgent(pair, { smarts, trends, shield, safety, ind, struct });
     const quote = withTax(pairToQuote(pair));
-    let router = routerAgent({ quote, sizeSol: Math.min(entrySize(s), s.balance), solUsd: sol, settings, cfg: s.config, simulateBuy, simulateSell });
+    // Cerebro de tamaño: cuánto, según saldo, convicción, urgencia, ánimo del mercado y liquidez.
+    const size = sizerAgent({ session: s, score: councilScore({ smarts, trends, debate }) ?? 0, pair, bias, solUsd: sol });
+    let router = routerAgent({ quote, sizeSol: Math.min(size.sizeSol, s.balance), solUsd: sol, settings, cfg: s.config, simulateBuy, simulateSell });
     if (router.ok && slots > 0 && !debate.veto) {
       const jup = await botJupRoute(addr, router.sizeSol, router.slipPct);
       if (jup) router = routerAgent({ quote, sizeSol: router.sizeSol, solUsd: sol, settings, cfg: s.config, simulateBuy, simulateSell, jup });
     }
-    const agents = { smarts, trends, debate, router, safety: { score: safety.score, veto: safety.veto, notes: safety.notes }, ind: { score: ind.score, notes: ind.notes }, struct: { score: struct.score, notes: struct.notes } };
+    const agents = { scout, smarts, trends, debate, router, bias: { score: bias.score, notes: bias.notes, mult: bias.mult, minAdj: bias.minAdj }, size: { score: size.score, notes: size.notes, sizeSol: size.sizeSol }, safety: { score: safety.score, veto: safety.veto, notes: safety.notes }, ind: { score: ind.score, notes: ind.notes }, struct: { score: struct.score, notes: struct.notes } };
     agents.checks = checklist({ pair, safety, ind, router, smarts, trends, struct }, s.config);
     const verdict = decide(agents, s.config);
     agents.feat = featuresOf({ pair, smarts, trends, safety, ind, struct, debate, score: verdict.score }, now);
