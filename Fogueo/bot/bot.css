@@ -148,10 +148,16 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .pos-h { display: flex; justify-content: space-between; align-items: baseline; }
 .pos-h .num { font-size: 15px; font-weight: 600; }
 .pos-f { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--fx-ink-3); }
-.range { position: relative; height: 5px; border-radius: 3px; background: var(--fx-raise-2); }
-.range i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
-.range i.up { background: var(--fx-up); } .range i.down { background: var(--fx-down); } .range i.flat { background: var(--fx-ink-3); }
+/* Barra de la posición: zona roja hasta el stop, verde hasta el objetivo, marca de entrada y punto del precio. */
+.range { position: relative; height: 8px; margin: 6px 0 2px; }
+.range .zone { position: absolute; top: 0; bottom: 0; }
+.range .zone.loss { left: 0; border-radius: 4px 0 0 4px; background: var(--fx-down-wash); }
+.range .zone.gain { border-radius: 0 4px 4px 0; background: var(--fx-up-wash); }
 .range b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--fx-ink-2); }
+.range .dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid var(--fx-bg); transition: left var(--fx-mid) var(--fx-ease); }
+.range .dot.up { background: var(--fx-up); } .range .dot.down { background: var(--fx-down); } .range .dot.flat { background: var(--fx-ink-2); }
+.range-l { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--fx-ink-3); }
+@media (prefers-reduced-motion: reduce) { .range .dot { transition: none; } }
 
 .rlist { display: grid; gap: 12px; }
 .recap { padding: 11px 12px; border-radius: var(--fx-r); background: var(--fx-raise); font-size: 13px; display: grid; gap: 4px; }
@@ -505,3 +511,15 @@ a.sym:hover { color: var(--fx-brand-hi); }
   .funnel li + li { margin-left: 0; }
   .funnel li + li::before { display: none; }
 }
+
+/* Vista previa antes de arrancar: mismas piezas, sin notas; las líneas en el color de la marca. */
+.brains.preview { margin: 40px 0 36px; }
+.intro .brains.preview h2 { font-family: var(--fx-font); font-size: 17px; font-weight: 600; letter-spacing: 0; }
+.br.pv { grid-template-columns: 138px minmax(0, 1fr); }
+.ln.pv { stroke: var(--fx-brand); opacity: 0.55; stroke-width: 1.4; }
+.brains.preview .vd { border-color: var(--fx-brand-ring); }
+.brains.preview .vd b { color: var(--fx-brand-hi); }
+/* Botón secundario con borde (acciones que no son la principal pero sí se pulsan). */
+.btn.line { background: none; border: 1px solid var(--fx-line); color: var(--fx-ink); }
+.btn.line:hover { background: var(--fx-raise); border-color: var(--fx-ink-3); }
+.btn svg { width: 15px; height: 15px; flex: none; }

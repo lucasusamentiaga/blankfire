@@ -160,6 +160,32 @@ function logRow(l, i) {
     <div class="agents" ${isOpen ? '' : 'hidden'}>${decisionPanel(l)}</div>
   </li>`;
 }
+// Antes de arrancar: el mismo mapa, pero explicado (qué mira cada cerebro y cuándo compra).
+const BRIEF = {
+  scout: 'hasta 90 monedas: las que más se mueven',
+  safety: 'RugCheck, historial del creador y reparto de holders',
+  struct: '¿volumen real o inflado? ¿la compra se mantiene?',
+  smarts: 'quién compra, cuánto y las wallets que sigues',
+  trends: 'temas de moda y actividad real, no anuncios',
+  ind: 'velas de 1 min: RSI, medias y picos',
+  bias: 'el ánimo del día: si va mal, entra con menos',
+  size: 'cuánto de tu entrada máxima mete',
+};
+function brainPreview() {
+  const ROW = 34, H = COUNCIL.length * ROW;
+  const rows = COUNCIL.map((k) => `<li class="br pv"><span class="br-n">${tr(AGENTS[k].name)}</span><span class="br-f">${tr(BRIEF[k])}</span></li>`).join('');
+  const lines = COUNCIL.map((k, i) => { const y = i * ROW + ROW / 2; return `<path class="ln pv" d="M0 ${y} C 40 ${y}, 40 ${H / 2}, 80 ${H / 2}" style="--i:${i}" pathLength="1"/>`; }).join('');
+  return `<section class="brains preview" aria-labelledby="pv-h">
+    <header class="sec-h"><h2 id="pv-h">${tr('Así piensa: ocho cerebros, una decisión')}</h2></header>
+    <p class="hint">${tr('Cada cerebro mira una cosa distinta y da su nota. Luego se juntan: solo compra si la nota final pasa el mínimo y ninguno veta.')}</p>
+    <div class="bmap" style="--row:${ROW}px">
+      <ul class="blist">${rows}</ul>
+      <svg class="bwire" viewBox="0 0 80 ${H}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>
+      <div class="vd wait"><b>${tr('Decisión')}</b><span class="vd-r">${tr('Compra, o descarta y te dice por qué. Cada decisión queda en el registro para que la revises.')}</span></div>
+    </div>
+  </section>`;
+}
+
 // ---------- Mapa de cerebros: cómo está pensando, de un vistazo ----------
 // Embudo de la última búsqueda (vistas → pasan tus reglas → a debate → compradas) y la última decisión:
 // cada cerebro con su nota, unidos por líneas a una sola decisión. Se lee sin abrir nada.
@@ -230,8 +256,12 @@ function positions(s) {
     const lo = -c.stopPct, hi = c.tpPct, at = (x) => ((Math.max(lo, Math.min(hi, x)) - lo) / (hi - lo)) * 100;
     return `<li class="pos">
       <div class="pos-h"><a class="sym" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.symbol)}</a><span class="num ${tone(ch)}">${fmtPct(ch, 1, { sign: true })}</span></div>
-      <div class="range" aria-hidden="true"><i class="${tone(ch)}" style="left:${Math.min(at(0), at(ch))}%;width:${Math.abs(at(ch) - at(0))}%"></i><b style="left:${at(0)}%"></b></div>
-      <div class="pos-f"><span>${tr('stop {s} · objetivo {t}', { s: fmtPct(-c.stopPct, 1), t: fmtPct(c.tpPct, 0, { sign: true }) })}</span><span class="num ${tone(pnl)}">${fmtSol(pnl, { sign: true })} SOL</span></div>
+      <div class="range" role="img" aria-label="${esc(tr('Precio {p}: stop en {s}, objetivo en {t}', { p: fmtPct(ch, 1, { sign: true }), s: fmtPct(-c.stopPct, 1), t: fmtPct(c.tpPct, 0, { sign: true }) }))}">
+        <span class="zone loss" style="width:${at(0)}%"></span><span class="zone gain" style="left:${at(0)}%;width:${100 - at(0)}%"></span>
+        <b style="left:${at(0)}%"></b><i class="dot ${tone(ch)}" style="left:${at(ch)}%"></i>
+      </div>
+      <div class="range-l num" aria-hidden="true"><span>${tr('stop {s}', { s: fmtPct(-c.stopPct, 1) })}</span><span>${tr('objetivo {t}', { t: fmtPct(c.tpPct, 0, { sign: true }) })}</span></div>
+      <div class="pos-f"><span>${tr('si vendes ahora')}</span><span class="num ${tone(pnl)}">${fmtSol(pnl, { sign: true })} SOL</span></div>
       <div class="pos-f"><span>${tr('hace {t} · {r}', { t: fmtDuration(Date.now() - p.openedAt), r: esc(tr(p.route || '')) })}</span><button class="link" data-act="sell" data-key="${esc(p.key)}">${tr('Vender ya')}</button></div>
     </li>`;
   }).join('');
@@ -556,7 +586,7 @@ function paceRow(k, cfg) {
 }
 // ¿Qué ritmo habría ganado hace un rato? (velas de 1 min de las monedas que se mueven ahora)
 function btBlock() {
-  if (!bt) return `<div class="bt"><button type="button" class="btn small ghost" data-act="backtest" ${btBusy ? 'disabled' : ''}>${tr(btBusy ? 'Mirando las últimas 6 h… (tarda ~20 s)' : '¿Qué ritmo habría ganado en las últimas 6 h?')}</button></div>`;
+  if (!bt) return `<div class="bt"><button type="button" class="btn small line" data-act="backtest" ${btBusy ? 'disabled aria-busy="true"' : ''}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13h12M4 10l3-3 2 2 4-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${tr(btBusy ? 'Mirando las últimas 6 h… (tarda ~20 s)' : '¿Qué ritmo habría ganado en las últimas 6 h?')}</button></div>`;
   if (bt.error) return `<div class="bt"><p class="warnp">${esc(bt.error)}</p></div>`;
   const row = (k) => { const r = bt.paces[k]; return `<tr class="${bt.best === k ? 'win' : ''}"><th>${tr(PACE_TXT[k][0])}</th><td class="num">${r.trades}</td><td class="num">${r.winRate == null ? '—' : fmtPct(r.winRate, 0)}</td><td class="num ${tone(r.totalPct)}">${r.trades ? fmtPct(r.totalPct, 1, { sign: true }) : '—'}</td></tr>`; };
   return `<div class="bt">
@@ -601,6 +631,7 @@ function intro(cfg, past) {
       ${costBox(cfg)}
       <button class="btn primary big" type="submit">${tr('Arrancar práctica')}</button>
     </form>
+    ${brainPreview()}
     <h3>${tr('Ten cuidado con')}</h3>
     <ul class="care">${care.map((c) => `<li>${tr(c)}</li>`).join('')}</ul>
     <details class="how" data-key="how"><summary>${tr('Cómo decide, paso a paso')}</summary>

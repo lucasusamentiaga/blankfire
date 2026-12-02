@@ -3,6 +3,19 @@
     "ai": false
   },
   "releases": {
+    "1.29.3": {
+      "date": "2026-12-02",
+      "es": [
+        "Antes de arrancar ves «Así piensa»: los ocho cerebros, qué mira cada uno y cómo se juntan en una sola decisión",
+        "Posiciones abiertas más claras: zona roja hasta el stop, verde hasta el objetivo, marca de entrada y un punto que se mueve con el precio",
+        "El botón «¿Qué ritmo habría ganado en las últimas 6 h?» ya parece un botón"
+      ],
+      "en": [
+        "Before starting you see «How it thinks»: the eight brains, what each one checks and how they merge into one decision",
+        "Clearer open positions: red zone to the stop, green to the target, entry mark and a dot that moves with the price",
+        "The «Which pace would have won in the last 6 h?» button now looks like a button"
+      ]
+    },
     "1.29.2": {
       "date": "2026-12-02",
       "es": [
