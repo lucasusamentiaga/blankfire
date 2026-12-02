@@ -1649,6 +1649,8 @@ async function botScan(s, settings, sol, now, store = {}) {
     shieldFor({ mint: c.pair.baseToken.address, name: c.pair.baseToken.name, symbol: c.pair.baseToken.symbol, createdAt: c.pair.pairCreatedAt, mcUsd: Number(c.pair.marketCap ?? c.pair.fdv) || 0 }).catch(() => null),
     rugcheckFor(c.pair.baseToken.address).catch(() => null),
   ])));
+  // Embudo de esta búsqueda, para el mapa de cerebros de la pantalla del bot.
+  s.lastScan = { at: now, seen: pairs.length, pass: keep.length, debated: top.length, bought: 0 };
   for (const [ci, c] of top.entries()) {
     const { pair, smarts, trends } = c, addr = pair.baseToken.address;
     const [shield, rc] = intel[ci];
@@ -1669,14 +1671,14 @@ async function botScan(s, settings, sol, now, store = {}) {
     agents.checks = checklist({ pair, safety, ind, router, smarts, trends, struct }, s.config);
     const verdict = decide(agents, s.config);
     agents.feat = featuresOf({ pair, smarts, trends, safety, ind, struct, debate, score: verdict.score }, now);
-    if (verdict.action === 'buy' && slots > 0 && s.balance >= 0.01) { if (botOpen(s, pair, quote, router, verdict, agents, sol, settings, now)) slots--; }
+    if (verdict.action === 'buy' && slots > 0 && s.balance >= 0.01) { if (botOpen(s, pair, quote, router, verdict, agents, sol, settings, now)) { slots--; s.lastScan.bought++; } }
     else {
       s.stats.skipped++;
       s.skipSeen[addr] = now;
       pushLog(s, { kind: 'skip', stage: 'council', symbol: pair.baseToken.symbol, addr, score: verdict.score, agents, reason: slots > 0 ? verdict.reason : { t: 'sin hueco: ya tiene {n} abiertas', v: { n: s.config.maxOpen } } }, now);
     }
   }
-  if (!keep.length) pushLog(s, { kind: 'info', reason: { t: 'ninguna de las {n} monedas pasó los filtros', v: { n: pairs.length } } }, now);
+  if (!keep.length) { s.lastScan = { at: now, seen: pairs.length, pass: 0, debated: 0, bought: 0 }; pushLog(s, { kind: 'info', reason: { t: 'ninguna de las {n} monedas pasó los filtros', v: { n: pairs.length } } }, now); }
 }
 
 function botRecap(s, now, final = false) {

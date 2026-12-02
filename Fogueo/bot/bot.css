@@ -442,3 +442,64 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .lf-k { font-weight: 600; color: var(--fx-ink); }
 .lf-r { display: grid; grid-template-columns: minmax(0, 1fr) auto 76px; gap: 10px; align-items: baseline; color: var(--fx-ink-2); }
 .lf-r small { color: var(--fx-ink-3); text-align: right; }
+
+/* ---------- Mapa de cerebros: embudo + cerebros que convergen en una decisión ---------- */
+.brains { margin-bottom: 40px; }
+.funnel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.funnel li { position: relative; display: grid; gap: 1px; padding: 9px 16px 9px 14px; border-radius: var(--fx-r); background: var(--fx-raise); min-width: 104px; }
+.funnel li + li { margin-left: 14px; }
+.funnel li + li::before {   /* flecha entre pasos: es un embudo de verdad, en orden */
+  content: ""; position: absolute; left: -15px; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+  border-top: 1.5px solid var(--fx-ink-3); border-right: 1.5px solid var(--fx-ink-3); transform: rotate(45deg);
+}
+.funnel b { font-size: 22px; line-height: 1.1; font-weight: 600; }
+.funnel span { font-size: 12.5px; color: var(--fx-ink-3); }
+.funnel li.hit { background: var(--fx-up-wash); }
+.funnel li.hit b { color: var(--fx-up); }
+
+.bmap { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(180px, 220px); align-items: center; margin-top: 18px; }
+.blist { display: grid; }
+.br { display: grid; grid-template-columns: 138px 64px minmax(0, 1fr); align-items: center; gap: 12px; height: var(--row); border-bottom: 1px solid var(--fx-line-soft); }
+.br:first-child { border-top: 1px solid var(--fx-line-soft); }
+.br-n { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-f { font-size: 12.5px; color: var(--fx-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br.na .br-f, .br.na .br-n { color: var(--fx-ink-3); }
+.br.veto .br-f { color: var(--fx-down); }
+.bwire { width: 100%; height: calc(var(--row) * 8); overflow: visible; }
+.ln { fill: none; stroke: var(--fx-line); stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ln.pos { stroke: var(--fx-up); } .ln.neg, .ln.veto { stroke: var(--fx-down); } .ln.mid { stroke: var(--fx-ink-3); }
+.ln.veto { stroke-dasharray: 0.03 0.03; }
+.vd { display: grid; gap: 4px; padding: 16px 16px 14px; border-radius: var(--fx-r-lg); background: var(--fx-raise); border: 1px solid var(--fx-line); }
+.vd-sym { font-family: var(--fx-font-display); font-weight: 800; font-size: 20px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.vd b { font-size: 15px; }
+.vd.buy { background: var(--fx-up-wash); border-color: var(--fx-up); }
+.vd.buy b { color: var(--fx-up); }
+.vd.skip b { color: var(--fx-ink-2); }
+.vd.wait b { color: var(--fx-brand-hi); }
+.vd-s { font-size: 12.5px; color: var(--fx-ink-2); }
+.vd-r { font-size: 12.5px; color: var(--fx-ink-2); text-wrap: pretty; }
+.vd-t { font-size: 12px; color: var(--fx-ink-3); }
+.sm { font-size: 12.5px; }
+
+/* Solo cuando llega una decisión nueva: las líneas se dibujan hacia la decisión y esta aparece. */
+.brains.fresh .ln { stroke-dasharray: 1 1; animation: wire 680ms var(--fx-ease) both; animation-delay: calc(var(--i) * 40ms); }
+.brains.fresh .ln.veto { animation-name: wire-dash; }
+.brains.fresh .vd { animation: land 420ms var(--fx-ease) 260ms both; }
+@keyframes wire { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes wire-dash { from { opacity: 0; } to { opacity: 1; } }
+@keyframes land { from { opacity: 0.35; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .brains.fresh .ln, .brains.fresh .vd { animation: none; } }
+
+@media (max-width: 820px) {
+  .bmap { grid-template-columns: 1fr; gap: 14px; }
+  .bwire { display: none; }
+  .br { grid-template-columns: 112px 56px minmax(0, 1fr); }
+  .funnel { flex-wrap: nowrap; }
+  .funnel li { min-width: 0; flex: 1 1 0; padding-inline: 12px; }
+}
+@media (max-width: 520px) {
+  .funnel { flex-wrap: wrap; }
+  .funnel li { flex: 1 1 40%; }
+  .funnel li + li { margin-left: 0; }
+  .funnel li + li::before { display: none; }
+}

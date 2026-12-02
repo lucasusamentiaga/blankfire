@@ -3,6 +3,15 @@
     "ai": false
   },
   "releases": {
+    "1.29.1": {
+      "date": "2026-12-02",
+      "es": [
+        "Nuevo «Cómo está pensando» en la pantalla del bot: ves de un vistazo cuántas monedas miró, cuántas pasan tus reglas, cuántas van a debate y cuántas compra, y qué opinó cada cerebro de la última moneda, con líneas que se juntan en la decisión final"
+      ],
+      "en": [
+        "New «How it's thinking» on the bot screen: see at a glance how many coins it checked, how many pass your rules, go to debate and get bought, and what each brain said about the last coin, with lines converging into the final decision"
+      ]
+    },
     "1.29.0": {
       "date": "2026-12-02",
       "es": [

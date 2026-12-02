@@ -97,7 +97,7 @@ function ledger(s) {
       <div><dt>${tr('Operaciones')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
       <div><dt>${tr('En comisiones')}</dt><dd class="num">${fmtSol(fees)} <small>SOL</small></dd></div>
       <div><dt>${tr('Abiertas')}</dt><dd class="num">${nOpen} <small>/ ${c.maxOpen}</small></dd></div>
-      <div><dt>${tr('Busca monedas solo')}</dt><dd class="num">${s.lastScanAt ? tr('hace {t}', { t: fmtDuration(Math.max(0, Date.now() - s.lastScanAt)) }) : '—'} <small>${s.lastScanCount ? tr('{n} monedas vistas', { n: s.lastScanCount }) : ''}</small></dd></div>
+      <div><dt>${tr('Busca monedas solo')}</dt><dd class="num">${s.lastScanAt ? tr('hace {t}', { t: fmtDuration(Math.max(0, Date.now() - s.lastScanAt)) }) : '—'}</dd></div>
     </dl>
     <div class="lossmeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lossUsed * 100)}" aria-label="${esc(tr('Pérdida máxima de la sesión'))}">
       <span class="lm-track"><i style="width:${(lossUsed * 100).toFixed(1)}%" class="${lossUsed > 0.66 ? 'hot' : ''}"></i></span>
@@ -160,6 +160,48 @@ function logRow(l, i) {
     <div class="agents" ${isOpen ? '' : 'hidden'}>${decisionPanel(l)}</div>
   </li>`;
 }
+// ---------- Mapa de cerebros: cómo está pensando, de un vistazo ----------
+// Embudo de la última búsqueda (vistas → pasan tus reglas → a debate → compradas) y la última decisión:
+// cada cerebro con su nota, unidos por líneas a una sola decisión. Se lee sin abrir nada.
+let lastBrainAt = 0;
+function brainMap(s) {
+  const f = s.lastScan;
+  const last = [...s.log].reverse().find((l) => l.agents && (l.kind === 'buy' || (l.kind === 'skip' && l.stage === 'council')));
+  const fresh = last && last.at !== lastBrainAt;
+  if (last) lastBrainAt = last.at;
+  const steps = [
+    [f?.seen, 'monedas vistas'], [f?.pass, 'pasan tus reglas'], [f?.debated, 'van a debate'], [f?.bought, f?.bought === 1 ? 'comprada' : 'compradas'],
+  ];
+  const funnel = `<ol class="funnel" aria-label="${esc(tr('Última búsqueda'))}">${steps.map(([n, t], i) => `<li class="${i === 3 && n ? 'hit' : ''}"><b class="num">${n ?? '—'}</b><span>${tr(t)}</span></li>`).join('')}</ol>`;
+  const ag = last?.agents || {};
+  const keys = COUNCIL;
+  const ROW = 34, H = keys.length * ROW;
+  const tone2 = (a) => (!a || a.score == null ? 'na' : a.veto ? 'veto' : a.score > 0.12 ? 'pos' : a.score < -0.12 ? 'neg' : 'mid');
+  const fact = (a) => (a?.veto ? say(a.veto) : (a?.notes || [])[0] ? say(a.notes[0]) : tr(last ? 'sin datos' : 'esperando'));
+  const rows = keys.map((k) => {
+    const a = ag[k];
+    const plain = String(fact(a)).replace(/<[^>]+>/g, '');
+    return `<li class="br ${tone2(a)}"><span class="br-n">${tr(AGENTS[k].name)}</span>${scoreBar(a?.score ?? null)}<span class="br-f" title="${esc(plain)}">${fact(a)}</span></li>`;
+  }).join('');
+  // Líneas que convergen en la decisión: grosor según la fuerza de la opinión, color según el sentido.
+  const lines = keys.map((k, i) => {
+    const a = ag[k], y = i * ROW + ROW / 2, w = a?.score == null ? 1 : 1 + Math.min(1, Math.abs(a.score)) * 2.5;
+    return `<path class="ln ${tone2(a)}" d="M0 ${y} C 40 ${y}, 40 ${H / 2}, 80 ${H / 2}" stroke-width="${w.toFixed(1)}" style="--i:${i}" pathLength="1"/>`;
+  }).join('');
+  const buy = last?.kind === 'buy';
+  const verdict = last
+    ? `<div class="vd ${buy ? 'buy' : 'skip'}"><span class="vd-sym">${esc(last.symbol || '')}</span><b>${tr(buy ? 'Compra' : 'Descarta')}</b>${last.score != null && last.score > -1 ? `<span class="num vd-s">${tr('nota {s}', { s: last.score.toFixed(2) })}</span>` : ''}<span class="vd-r">${buy ? tr('{s} SOL', { s: fmtSol(last.sol) }) : say(last.reason)}</span><span class="vd-t num">${time(last.at)}</span></div>`
+    : `<div class="vd wait"><b>${tr(s.status === 'running' ? 'Buscando…' : 'En pausa')}</b><span class="vd-r">${tr('La primera decisión sale en la primera búsqueda.')}</span></div>`;
+  return `<section class="brains${fresh ? ' fresh' : ''}" aria-labelledby="brains-h">
+    <header class="sec-h"><h2 id="brains-h">${tr('Cómo está pensando')}</h2>${f ? `<span class="muted sm">${tr('última búsqueda hace {t}', { t: fmtDuration(Math.max(0, Date.now() - f.at)) })}</span>` : ''}</header>
+    ${funnel}
+    <div class="bmap" style="--row:${ROW}px">
+      <ul class="blist" aria-label="${esc(tr('Qué opinó cada cerebro'))}">${rows}</ul>
+      <svg class="bwire" viewBox="0 0 80 ${H}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>
+      ${verdict}
+    </div>
+  </section>`;
+}
 function stream(s) {
   const want = (l) => filter === 'all' || (filter === 'trades' ? ['buy', 'sell', 'recap', 'halt'].includes(l.kind) : l.kind === 'skip');
   const rows = s.log.map((l, i) => [l, i]).filter(([l]) => want(l)).reverse().slice(0, 150);
@@ -170,7 +212,7 @@ function stream(s) {
       <div class="seg" role="tablist">${seg('all', 'Todo')}${seg('trades', 'Operaciones')}${seg('skip', 'Descartes')}</div>
       ${s.status === 'running' ? `<button class="btn small" data-act="scan" ${busy ? 'disabled' : ''}>${tr(busy ? 'Buscando…' : 'Buscar ahora')}</button>` : ''}
     </header>
-    <p class="hint">${tr('Cada fila es una decisión. Pulsa las que tienen nota para ver qué dijo cada agente.')}</p>
+    <p class="hint">${tr('Cada fila es una decisión. Pulsa las que tienen nota para ver qué dijo cada cerebro.')}</p>
     ${rows.length ? `<ol class="log">${rows.map(([l, i]) => logRow(l, i)).join('')}</ol>` : `<p class="empty">${tr(s.status === 'running' ? 'Mirando el mercado… la primera búsqueda tarda unos segundos.' : 'Nada que enseñar con este filtro.')}</p>`}
   </section>`;
 }
@@ -590,7 +632,7 @@ function render() {
   $('#app').innerHTML = `${header(s)}
     ${s ? ledger(s) : ''}
     <main class="grid">
-      <div class="main-col">${s ? stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
+      <div class="main-col">${s ? brainMap(s) + stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
       <aside class="side">${s ? positions(s) : ''}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${learnBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
     </main>`;
   for (const d of document.querySelectorAll('#app details[data-key]')) d.open = detailsOpen.has(d.dataset.key);
