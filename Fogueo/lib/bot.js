@@ -504,6 +504,49 @@ export function learnFromTrades(closed, { min = 12 } = {}) {
   return { n: rows.length, min, findings: out.slice(0, 5) };
 }
 
+// ---------- Rendimiento: lo que de verdad dice si el bot gana ----------
+// Esperanza por operación (ya con comisiones), aciertos, ganancia y pérdida medias, factor de beneficio y
+// el desglose por motivo de salida. «fiable» marca a partir de cuántas operaciones deja de ser casualidad.
+export const PERF_RELIABLE = 100;
+export function perfStats(closed) {
+  const rows = (closed || []).filter((c) => Number.isFinite(c?.pnlPct) && Number.isFinite(c?.pnlSol));
+  const n = rows.length;
+  if (!n) return { n: 0, reliable: PERF_RELIABLE };
+  const wins = rows.filter((c) => c.pnlSol > 0), losses = rows.filter((c) => c.pnlSol <= 0);
+  const avg = (g, k) => (g.length ? g.reduce((a, c) => a + c[k], 0) / g.length : null);
+  const gross = (g) => g.reduce((a, c) => a + c.pnlSol, 0);
+  const byExit = {};
+  for (const c of rows) { const k = c.exit || 'other'; (byExit[k] ||= { n: 0, sum: 0 }); byExit[k].n++; byExit[k].sum += c.pnlPct; }
+  for (const v of Object.values(byExit)) v.avg = v.sum / v.n;
+  const lossSum = -gross(losses);
+  return {
+    n, reliable: PERF_RELIABLE, winRate: wins.length / n,
+    avgWinPct: avg(wins, 'pnlPct'), avgLossPct: avg(losses, 'pnlPct'), expPct: avg(rows, 'pnlPct'),
+    netSol: gross(rows), feesSol: rows.reduce((a, c) => a + (c.feesSol || 0), 0),
+    pf: lossSum > 0 ? gross(wins) / lossSum : wins.length ? Infinity : 0,
+    byExit,
+  };
+}
+
+// ---------- Qué cerebros aciertan ----------
+// Para cada cerebro, parte las operaciones en dos mitades según la nota que dio al comprar y compara lo que
+// ganaron: si sus notas altas ganan más que sus notas bajas, ese cerebro ve algo; si es al revés, despista.
+export const SCORE_BRAINS = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'debate'];
+export function brainScorecard(closed, { min = 12 } = {}) {
+  const rows = (closed || []).filter((c) => c?.brains && Number.isFinite(c.pnlPct));
+  if (rows.length < min) return { n: rows.length, min, list: [] };
+  const list = [];
+  for (const k of SCORE_BRAINS) {
+    const xs = rows.filter((c) => Number.isFinite(c.brains[k])).sort((a, b) => a.brains[k] - b.brains[k]);
+    if (xs.length < min || xs[0].brains[k] === xs.at(-1).brains[k]) continue;
+    const half = Math.floor(xs.length / 2), lo = xs.slice(0, half), hi = xs.slice(half);
+    const mean = (g) => g.reduce((a, c) => a + c.pnlPct, 0) / g.length;
+    list.push({ key: k, n: xs.length, hi: mean(hi), lo: mean(lo), gap: mean(hi) - mean(lo) });
+  }
+  list.sort((a, b) => b.gap - a.gap);
+  return { n: rows.length, min, list };
+}
+
 // Repaso final antes de comprar: todo lo que se ha mirado, en una lista de sí / no.
 export function checklist({ pair, safety, ind, router, smarts, trends, struct }, cfg) {
   const out = [];

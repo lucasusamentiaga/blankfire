@@ -3,6 +3,19 @@
     "ai": false
   },
   "releases": {
+    "1.31.0": {
+      "date": "2026-12-02",
+      "es": [
+        "Antes de comprar comprueba el precio real en Jupiter: si se ha ido más de un 6 % desde que lo estudió, no compra (llegaría tarde o en plena caída); si no, entra con ese precio fresco",
+        "Nuevo «Cómo le va de verdad»: lo que gana de media cada operación ya con comisiones, aciertos, por qué vendió y cuántas operaciones faltan para que no sea suerte",
+        "Nuevo «Qué cerebros aciertan»: cada compra guarda la nota de cada cerebro y, con 12 operaciones, ves cuáles ven venir las ganadoras y cuáles despistan"
+      ],
+      "en": [
+        "Before buying it checks the real price on Jupiter: if it has moved more than 6 % since it studied the coin, it doesn't buy (it would be late or in a drop); otherwise it enters at that fresh price",
+        "New «How it's really doing»: average result per trade after fees, win rate, why it sold and how many trades until it isn't luck",
+        "New «Which brains get it right»: every buy saves each brain's score and, after 12 trades, you see which ones spot winners and which mislead"
+      ]
+    },
     "1.30.0": {
       "date": "2026-12-02",
       "es": [

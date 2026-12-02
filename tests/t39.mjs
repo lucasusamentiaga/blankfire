@@ -43,7 +43,10 @@ await ctx.route('https://api.geckoterminal.com/**', (route) => {
 await ctx.route('https://lite-api.jup.ag/**', (r) => {
   const u = r.request().url();
   if (u.includes('/swap/v1/quote')) return r.fulfill({ json: { priceImpactPct: '0.004', routePlan: [{ swapInfo: { label: 'Pump.fun Amm' } }] } });
-  return r.fulfill({ json: u.includes('/price/v3') ? {} : [] });
+  // Precio de Jupiter un 1 % por encima del de DexScreener (lo normal: compra con el precio fresco).
+  // Con BF_DRIFT=1, un 12 % por encima: debe descartar por llegar tarde.
+  if (u.includes('/price/v3')) { const out = {}; if (u.includes(ADDR.GOOD)) out[ADDR.GOOD] = { usdPrice: T.GOOD.px * (process.env.BF_DRIFT ? 1.12 : 1.01) }; return r.fulfill({ json: out }); }
+  return r.fulfill({ json: [] });
 });
 let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent('serviceworker');
 const id = sw.url().split('/')[2];
@@ -102,6 +105,13 @@ let b = await store();
 const s = b.session;
 ok(s.status === 'running' && s.config.budgetSol === 10, 'arranca con un saldo fijo de 10 SOL');
 const buy = s.log.find((l) => l.kind === 'buy');
+if (process.env.BF_DRIFT) {   // variante: el precio de verdad ya se fue un 12 % arriba
+  const late = s.log.find((l) => l.symbol === 'FROG' && l.kind === 'skip');
+  ok(!buy && /mientras lo estudiaba/.test(late?.reason?.t || ''), 'precio desfasado: no compra y explica que llegaría tarde');
+  await ctx.close(); console.log(fails ? `${fails} fallos` : 'TODO OK'); process.exit(fails ? 1 : 0);
+}
+const pos0 = Object.values(s.positions)[0];
+ok(pos0 && Math.abs(pos0.entryPrice / (T.GOOD.px * 1.01) - 1) < 0.05 && pos0.brains && Number.isFinite(pos0.brains.safety), 'compra con el precio fresco de Jupiter y guarda la nota de cada cerebro');
 ok(buy?.symbol === 'FROG' && Object.keys(s.positions).length === 1, 'compra la moneda sana (FROG)');
 ok(buy?.agents?.smarts?.score > 0 && buy.agents.trends.notes.length && buy.agents.debate.bull.length && buy.agents.router.ok, 'la compra guarda la opinión de los cuatro agentes');
 ok(/Jupiter · Pump.fun Amm/.test(buy?.agents?.router?.route || ''), 'la ruta viene de Jupiter');

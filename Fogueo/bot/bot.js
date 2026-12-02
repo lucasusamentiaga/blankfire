@@ -3,7 +3,7 @@ import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
 import { startTour, tourSeen, tourOpen } from './tour.js';
-import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades } from '../lib/bot.js';
+import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades, perfStats, brainScorecard, PERF_RELIABLE } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -521,6 +521,52 @@ const fmtFeat = (k, v) => {
   if (k === 'ageH') return v < 2 ? `${Math.round(v * 60)} min` : `${Math.round(v)} h`;
   return v.toFixed(2);
 };
+// ---------- Cómo le va de verdad (todas tus sesiones) ----------
+const EXIT_SHORT = { tp: 'Objetivo', trail: 'Sigue al precio', stop: 'Stop', time: 'Sin movimiento', halt: 'Freno', manual: 'A mano', other: 'Otras' };
+function perfBlock() {
+  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const P = perfStats(all);
+  if (!P.n) return `<section class="side-s perf" data-tour="perf"><h3>${tr('Cómo le va de verdad')}</h3><p class="empty sm">${tr('Cuando cierre su primera operación verás aquí si gana de verdad, ya con comisiones.')}</p></section>`;
+  const rel = Math.min(1, P.n / P.reliable);
+  const exits = Object.entries(P.byExit).sort((a, b) => b[1].n - a[1].n);
+  const maxN = Math.max(...exits.map(([, v]) => v.n));
+  return `<section class="side-s perf" data-tour="perf">
+    <h3>${tr('Cómo le va de verdad')}</h3>
+    <p class="pf-head"><b class="num ${tone(P.expPct)}">${fmtPct(P.expPct, 1, { sign: true })}</b><span>${tr('de media por operación, ya con comisiones')}</span></p>
+    <div class="pf-wl" role="img" aria-label="${esc(tr('{w} de aciertos', { w: fmtPct(P.winRate * 100, 0) }))}">
+      <span class="w" style="flex:${P.winRate}"></span><span class="l" style="flex:${1 - P.winRate}"></span>
+    </div>
+    <dl class="pf-nums">
+      <div><dt>${tr('Aciertos')}</dt><dd class="num">${fmtPct(P.winRate * 100, 0)}</dd></div>
+      <div><dt>${tr('Si gana')}</dt><dd class="num up">${P.avgWinPct == null ? '—' : fmtPct(P.avgWinPct, 1, { sign: true })}</dd></div>
+      <div><dt>${tr('Si pierde')}</dt><dd class="num down">${P.avgLossPct == null ? '—' : fmtPct(P.avgLossPct, 1, { sign: true })}</dd></div>
+      <div><dt>${tr('Neto')}</dt><dd class="num ${tone(P.netSol)}">${fmtSol(P.netSol, { sign: true })} <small>SOL</small></dd></div>
+    </dl>
+    <ul class="pf-exits" aria-label="${esc(tr('Por qué vendió'))}">${exits.map(([k, v]) => `<li><span>${tr(EXIT_SHORT[k] || EXIT_SHORT.other)}</span><span class="pf-bar"><i style="width:${(v.n / maxN) * 100}%"></i></span><span class="num">${v.n}</span><span class="num ${tone(v.avg)}">${fmtPct(v.avg, 1, { sign: true })}</span></li>`).join('')}</ul>
+    <div class="pf-rel">
+      <span class="pf-rel-t"><i style="width:${(rel * 100).toFixed(1)}%" class="${rel >= 1 ? 'ok' : ''}"></i></span>
+      <small>${rel >= 1 ? tr('{n} operaciones: ya es una muestra para fiarse', { n: P.n }) : tr('{n} de {m} operaciones: hasta ahí puede ser suerte', { n: P.n, m: P.reliable })}</small>
+    </div>
+  </section>`;
+}
+
+// ---------- Qué cerebros aciertan ----------
+function brainScoreBlock() {
+  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const B = brainScorecard(all);
+  if (!B.n) return '';
+  const head = `<h3>${tr('Qué cerebros aciertan')}</h3>`;
+  if (!B.list.length) return `<section class="side-s bscore" data-tour="bscore">${head}<p class="muted sm2">${tr('Llevas {n} de {m} operaciones con notas guardadas. A partir de ahí verás qué cerebros ven venir las ganadoras.', { n: B.n, m: B.min })}</p></section>`;
+  const cap = Math.max(4, ...B.list.map((b) => Math.abs(b.gap)));
+  return `<section class="side-s bscore" data-tour="bscore">${head}
+    <ul class="bs">${B.list.map((b) => { const w = (Math.min(Math.abs(b.gap), cap) / cap) * 50; return `<li>
+      <span>${tr(AGENTS[b.key]?.name || b.key)}</span>
+      <span class="bs-bar"><i class="${b.gap >= 0 ? 'up' : 'down'}" style="${b.gap >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%"></i></span>
+      <b class="num ${tone(b.gap)}">${fmtPct(b.gap, 1, { sign: true })}</b></li>`; }).join('')}</ul>
+    <p class="muted sm2">${tr('Lo que ganaron sus notas altas menos lo que ganaron sus notas bajas, en {n} operaciones. En verde, ese cerebro ve venir las ganadoras; en rojo, despista.', { n: B.n })}</p>
+  </section>`;
+}
+
 function learnBlock() {
   const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
   const L = learnFromTrades(all);
@@ -737,7 +783,7 @@ function render() {
     ${s ? ledger(s) : ''}
     <main class="grid">
       <div class="main-col">${s ? brainMap(s) + stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
-      <aside class="side">${s ? positions(s) : ''}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${learnBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
+      <aside class="side">${s ? positions(s) : ''}${perfBlock()}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${brainScoreBlock()}${learnBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
     </main>`;
   for (const d of document.querySelectorAll('#app details[data-key]')) d.open = detailsOpen.has(d.dataset.key);
   document.title = `Blankfire · ${tr('Bot de práctica')}`;
