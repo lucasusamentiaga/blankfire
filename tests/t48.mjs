@@ -17,7 +17,9 @@ const calls = [];
 globalThis.fetch = async (url, opts) => {
   const u = String(url); calls.push(u);
   const json = (j, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'content-type': 'application/json' } });
-  if (u.includes('/token-boosts/')) return json([{ chainId: 'solana', tokenAddress: FROG }]);
+  // FROG no paga promoción: el bot la encuentra solo, por actividad real en GeckoTerminal.
+  if (u.includes('/token-boosts/')) return json([]);
+  if (u.includes('geckoterminal') && u.includes('trending_pools')) return json({ data: [{ relationships: { base_token: { data: { id: 'solana_' + FROG } } } }] });
   if (u.includes('/token-profiles/')) return json([]);
   if (u.includes(SOL)) return json([{ chainId: 'solana', baseToken: { address: SOL }, quoteToken: { symbol: 'USDC' }, priceUsd: '180', liquidity: { usd: 9e6 }, priceChange: { h1: 0.5 } }]);
   if (u.includes('/search')) return json({ pairs: [] });
@@ -45,8 +47,9 @@ const start = await page({ type: 'botStart', config: { budgetSol: 10 } });
 ok(start?.ok && start.data.session?.status === 'running', 'arranca una sesión del bot');
 let bs;
 for (let i = 0; i < 40; i++) { bs = (await page({ type: 'botState' })).data; if (Object.keys(bs.session.positions).length) break; await new Promise((r) => setTimeout(r, 250)); }
-ok(Object.keys(bs.session.positions).length === 1, 'el bot compra FROG con datos simulados');
+ok(Object.keys(bs.session.positions).length === 1, 'el bot encuentra FROG solo (tendencias de GeckoTerminal, sin pagar promoción) y la compra');
 const buy = bs.session.log.find((l) => l.kind === 'buy');
+ok(buy?.agents?.trends?.notes?.some((n) => /más activas de Solana/.test(n.t)), 'sabe que la encontró por actividad real');
 ok(buy?.agents?.safety && buy.agents.ind && buy.agents.checks?.length >= 3, 'con seguridad, indicadores y repaso');
 ok(calls.some((u) => u.includes('rugcheck')), 'consulta RugCheck');
 await eng.flush();

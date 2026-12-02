@@ -201,6 +201,11 @@ export function trendsAgent(pair, ctx = {}) {
     const hot = [...new Set(words(pair?.baseToken?.name).concat(words(pair?.baseToken?.symbol)))].map((w) => [w, (meta.get(w) || 0) - 1]).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1])[0];
     if (hot) { score += 0.3; notes.push(note('tema de moda: «{w}» ({n} monedas más)', { w: hot[0], n: hot[1] })); }
   }
+  // Lo que más mueve Solana ahora mismo por actividad real (GeckoTerminal), no por anuncio pagado.
+  const src = ctx.src?.get?.(addr);
+  if (src === 'hot5') { score += 0.15; notes.push(note('entre las más activas de Solana en los últimos 5 min')); }
+  else if (src === 'hot1') { score += 0.1; notes.push(note('entre las más activas de Solana en la última hora')); }
+  else if (src === 'cto') { score += 0.05; notes.push(note('la comunidad tomó el control tras irse el creador')); }
   // Pagar promoción en DexScreener atrae compradores tarde (a menudo para venderles): no suma, resta un poco.
   if (ctx.boosted?.has(addr)) { score -= 0.05; notes.push(note('paga promoción en DexScreener: más compradores, pero llegan tarde')); }
   if (!notes.length) notes.push(note('sin tendencia clara'));

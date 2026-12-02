@@ -1594,14 +1594,9 @@ function botClose(s, key, quote, sol, settings, exit, now) {
 
 async function botScan(s, settings, sol, now, store = {}) {
   s.lastScanAt = now;
-  const [boosts, profiles] = await Promise.all([
-    getJson(`${DS}/token-boosts/latest/v1`).catch(() => []),
-    getJson(`${DS}/token-profiles/latest/v1`).catch(() => []),
-  ]);
-  const list = [...(Array.isArray(boosts) ? boosts : []), ...(Array.isArray(profiles) ? profiles : [])].filter((x) => x?.chainId === 'solana' && x.tokenAddress);
-  const boosted = new Set((Array.isArray(boosts) ? boosts : []).map((x) => x.tokenAddress));
-  const addrs = [...new Set(list.map((x) => x.tokenAddress))].slice(0, 60);
-  if (!addrs.length) { pushLog(s, { kind: 'info', reason: { t: 'DexScreener no ha respondido: vuelve a mirar en {m}', v: { m: fmtDurationTxt(paceTimes(s.config, DESKTOP).scanMs) } } }, now); return; }
+  const { addrs, src, boosted } = await discoverAddrs(90);
+  if (!addrs.length) { pushLog(s, { kind: 'info', reason: { t: 'DexScreener y GeckoTerminal no han respondido: vuelve a mirar en {m}', v: { m: fmtDurationTxt(paceTimes(s.config, DESKTOP).scanMs) } } }, now); return; }
+  s.lastScanCount = addrs.length;
   const raw = [];
   for (let i = 0; i < addrs.length; i += 30) raw.push(...(await getJson(`${DS}/tokens/v1/solana/${addrs.slice(i, i + 30).join(',')}`).catch(() => [])));
   const pairs = botBestPairs(raw);
@@ -1634,7 +1629,7 @@ async function botScan(s, settings, sol, now, store = {}) {
       }
       continue;
     }
-    const smarts = smartsAgent(pair, { tracked: tracked[addr] }), trends = trendsAgent(pair, { meta, boosted });
+    const smarts = smartsAgent(pair, { tracked: tracked[addr] }), trends = trendsAgent(pair, { meta, boosted, src });
     keep.push({ pair, smarts, trends, pre: councilScore({ smarts, trends }) ?? -1 });
   }
   const pruned = Object.entries(s.skipSeen).sort((a, b) => b[1] - a[1]).slice(0, 300);
@@ -1954,17 +1949,45 @@ const WALLETS_KEY = 'blankfireWallets';
 const HELIUS = 'https://mainnet.helius-rpc.com';
 let themesCache = null;
 
-async function latestPairs() {
-  const [boosts, top, profiles] = await Promise.all([
-    getJson(`${DS}/token-boosts/latest/v1`).catch(() => []),
-    getJson(`${DS}/token-boosts/top/v1`).catch(() => []),
-    getJson(`${DS}/token-profiles/latest/v1`).catch(() => []),
+// ---------- Dónde busca monedas el bot (solo, sin que le pases nada) ----------
+// DexScreener solo enseña monedas que pagan promoción (boosts) o perfil: es un escaparate, no el mercado.
+// Por eso se suma GeckoTerminal: las pools de Solana con más actividad real (compradores, operaciones) de los
+// últimos 5 min y 1 h, y las recién creadas. Cada lista se pide como mucho una vez por minuto (límite: 30/min).
+const discoverCache = new Map();
+async function cachedList(key, url, ms = 60e3) {
+  const c = discoverCache.get(key);
+  if (c && Date.now() - c.at < ms) return c.data;
+  const data = await getJson(url).catch(() => null);
+  if (data) discoverCache.set(key, { at: Date.now(), data });
+  return data ?? c?.data ?? null;
+}
+const gtAddrs = (j) => (Array.isArray(j?.data) ? j.data : [])
+  .map((p) => String(p?.relationships?.base_token?.data?.id || '').replace(/^solana_/, ''))
+  .filter((a) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a) && a !== SOL_MINT);
+async function discoverAddrs(max = 90) {
+  const [t5, t1, fresh, boosts, top, profiles, ctos] = await Promise.all([
+    cachedList('gt5', `${GT}/networks/solana/trending_pools?duration=5m&page=1`),
+    cachedList('gt1', `${GT}/networks/solana/trending_pools?duration=1h&page=1`),
+    cachedList('gtNew', `${GT}/networks/solana/new_pools?page=1`),
+    cachedList('dsBoost', `${DS}/token-boosts/latest/v1`),
+    cachedList('dsTop', `${DS}/token-boosts/top/v1`),
+    cachedList('dsProf', `${DS}/token-profiles/latest/v1`),
+    cachedList('dsCto', `${DS}/community-takeovers/latest/v1`),
   ]);
-  const all = [boosts, top, profiles].flatMap((x) => (Array.isArray(x) ? x : []));
-  const addrs = [...new Set(all.filter((x) => x?.chainId === 'solana' && x.tokenAddress).map((x) => x.tokenAddress))].slice(0, 90);
+  const ds = (l) => (Array.isArray(l) ? l : []).filter((x) => x?.chainId === 'solana' && x.tokenAddress).map((x) => x.tokenAddress);
+  const src = new Map();
+  const put = (list, tag) => { for (const a of list) if (!src.has(a)) src.set(a, tag); };
+  // Primero lo que se mueve de verdad; los anuncios pagados, al final.
+  put(gtAddrs(t5), 'hot5'); put(gtAddrs(t1), 'hot1'); put(ds(ctos), 'cto'); put(gtAddrs(fresh), 'new');
+  put(ds(profiles), 'profile'); put(ds(top), 'boost'); put(ds(boosts), 'boost');
+  return { addrs: [...src.keys()].slice(0, max), src, boosted: new Set([...ds(boosts), ...ds(top)]) };
+}
+
+async function latestPairs() {
+  const { addrs, boosted } = await discoverAddrs(90);
   const raw = [];
   for (let i = 0; i < addrs.length; i += 30) raw.push(...(await getJson(`${DS}/tokens/v1/solana/${addrs.slice(i, i + 30).join(',')}`).catch(() => [])));
-  return { pairs: botBestPairs(raw), boosted: new Set((Array.isArray(boosts) ? boosts : []).map((x) => x.tokenAddress)) };
+  return { pairs: botBestPairs(raw), boosted };
 }
 
 async function radarThemes({ force } = {}) {

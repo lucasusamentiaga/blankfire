@@ -2,7 +2,7 @@
 import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
-import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, RECAP_MS, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades } from '../lib/bot.js';
+import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -84,8 +84,7 @@ function ledger(s) {
   const res = eq - c.budgetSol, resPct = (eq / c.budgetSol - 1) * 100;
   const wins = s.closed.filter((x) => x.pnlSol > 0).length;
   const lossUsed = Math.max(0, Math.min(1, -resPct / c.maxLossPct));
-  const next = s.lastRecapAt + RECAP_MS - Date.now();
-  const nOpen = Object.keys(s.positions).length;
+    const nOpen = Object.keys(s.positions).length;
   // Lo que se han llevado las comisiones (cerradas + lo que costaría salir de las abiertas).
   const fees = s.closed.reduce((a, x) => a + (x.feesSol || 0), 0) + Object.values(s.positions).reduce((a, p) => a + (p.rtCostSol || 0), 0);
   return `<section class="ledger" aria-label="${esc(tr('Números de la sesión'))}">
@@ -95,7 +94,7 @@ function ledger(s) {
       <div><dt>${tr('Operaciones')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
       <div><dt>${tr('En comisiones')}</dt><dd class="num">${fmtSol(fees)} <small>SOL</small></dd></div>
       <div><dt>${tr('Abiertas')}</dt><dd class="num">${nOpen} <small>/ ${c.maxOpen}</small></dd></div>
-      <div><dt>${tr('Próximo resumen')}</dt><dd class="num">${['running', 'paused'].includes(s.status) ? tr('en {t}', { t: fmtDuration(Math.max(0, next)) }) : '—'}</dd></div>
+      <div><dt>${tr('Busca monedas solo')}</dt><dd class="num">${s.lastScanAt ? tr('hace {t}', { t: fmtDuration(Math.max(0, Date.now() - s.lastScanAt)) }) : '—'} <small>${s.lastScanCount ? tr('{n} monedas vistas', { n: s.lastScanCount }) : ''}</small></dd></div>
     </dl>
     <div class="lossmeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lossUsed * 100)}" aria-label="${esc(tr('Pérdida máxima de la sesión'))}">
       <span class="lm-track"><i style="width:${(lossUsed * 100).toFixed(1)}%" class="${lossUsed > 0.66 ? 'hot' : ''}"></i></span>
@@ -535,7 +534,7 @@ function intro(cfg, past) {
   ];
   return `<section class="intro">
     <h2>${tr('Pon a prueba el bot')}</h2>
-    <p class="lede">${tr('Practica con SOL de mentira y las mismas comisiones que pagaría de verdad. Cuando la práctica vaya en positivo, se desbloquea el dinero real.')}</p>
+    <p class="lede">${tr('No tienes que pasarle monedas: al activarlo busca él solo entre las más activas de Solana, las filtra, las debate y decide. Practica con SOL de mentira y las mismas comisiones que pagaría de verdad; cuando vaya en positivo, se desbloquea el dinero real.')}</p>
     <form id="startForm" data-form="start" class="start">
       <div class="q">
         <label class="ql" for="budgetSol">${tr('¿Con cuánto practicas?')}</label>

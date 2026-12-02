@@ -3,6 +3,19 @@
     "ai": false
   },
   "releases": {
+    "1.28.0": {
+      "date": "2026-12-02",
+      "es": [
+        "El bot busca monedas mejor y él solo: además de DexScreener (que solo enseña las que pagan promoción), mira las más activas de Solana en los últimos 5 min y 1 h, las recién creadas y las que ha tomado la comunidad (GeckoTerminal). Hasta 90 por búsqueda",
+        "Las que se mueven por actividad real suman en el agente de tendencias; las que solo pagan anuncio, restan",
+        "En la pantalla del bot ves cuándo buscó por última vez y cuántas monedas miró"
+      ],
+      "en": [
+        "The bot finds coins better, on its own: besides DexScreener (which only shows paid promotions), it checks Solana's most active coins over the last 5 min and 1 h, brand-new ones and community takeovers (GeckoTerminal). Up to 90 per search",
+        "Coins moving on real activity score higher in the trends agent; paid ads score lower",
+        "The bot screen shows when it last searched and how many coins it checked"
+      ]
+    },
     "1.27.2": {
       "date": "2026-12-01",
       "es": [

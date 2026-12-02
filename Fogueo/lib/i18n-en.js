@@ -1879,4 +1879,12 @@ export const EN = {
   "creador: {d} de {t} monedas muertas": "creator: {d} of {t} coins dead",
   "Escribe un saldo entre 0,05 y 1000 SOL (por ejemplo 0,25).": "Enter a balance between 0.05 and 1000 SOL (for example 0.25).",
   "Demasiados intentos. Espera {s} s y vuelve a probar.": "Too many attempts. Wait {s} s and try again.",
+  "entre las más activas de Solana en los últimos 5 min": "among Solana's most active in the last 5 min",
+  "entre las más activas de Solana en la última hora": "among Solana's most active in the last hour",
+  "la comunidad tomó el control tras irse el creador": "community took over after the creator left",
+  "ha mirado {n} monedas por su cuenta: {k} pasan los filtros y las {d} mejores van a debate": "checked {n} coins on its own: {k} pass the filters and the best {d} go to debate",
+  "DexScreener y GeckoTerminal no han respondido: vuelve a mirar en {m}": "DexScreener and GeckoTerminal didn't respond: checking again in {m}",
+  "Busca monedas solo": "Finds coins itself",
+  "{n} monedas vistas": "{n} coins checked",
+  "No tienes que pasarle monedas: al activarlo busca él solo entre las más activas de Solana, las filtra, las debate y decide. Practica con SOL de mentira y las mismas comisiones que pagaría de verdad; cuando vaya en positivo, se desbloquea el dinero real.": "You don't feed it coins: once on, it searches Solana's most active coins by itself, filters them, debates and decides. Practice with fake SOL and the same fees you'd really pay; once it's positive, real money unlocks.",
 };
