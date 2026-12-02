@@ -1735,6 +1735,7 @@ async function botTick({ forceScan = false } = {}) {
       if (lossHit(s, sessionEquity(s))) {
         for (const k of Object.keys(s.positions)) botClose(s, k, q[k], sol, settings, 'halt', now);
         s.status = 'halted';
+        (s.eq ||= [[s.startedAt, s.config.budgetSol]]).push([now, Math.round(sessionEquity(s) * 1e6) / 1e6]);
         s.haltReason = { t: 'la sesión perdió más del {p} %: el bot se ha parado solo', v: { p: s.config.maxLossPct } };
         pushLog(s, { kind: 'halt', reason: s.haltReason }, now);
         botRecap(s, now, true);
@@ -1755,6 +1756,12 @@ async function botTick({ forceScan = false } = {}) {
         for (const w of stale) await walletsRefresh({ address: w.address }).catch(() => {});
       }
       await botScan(s, settings, sol, now, store);
+    }
+    // Historia del valor de la sesión para el gráfico (un punto cada ≥20 s; si hay muchos, se aclaran los viejos).
+    s.eq ||= [[s.startedAt, s.config.budgetSol]];
+    if (now - s.eq.at(-1)[0] >= 20e3) {
+      s.eq.push([now, Math.round(sessionEquity(s) * 1e6) / 1e6]);
+      if (s.eq.length > 600) s.eq = s.eq.filter((_, i) => i === 0 || i % 2 === 1 || i > s.eq.length - 200);
     }
     copilotProcess(store, now);
   });
@@ -1916,6 +1923,7 @@ Object.assign(handlers, {
       for (const k of keys) botClose(s, k, q[k], sol, costSettings(st.settings, s.config), 'manual', now);
       copilotProcess(store, now);
       s.status = 'stopped'; s.endedAt = now;
+      (s.eq ||= [[s.startedAt, s.config.budgetSol]]).push([now, Math.round(s.balance * 1e6) / 1e6]);
       pushLog(s, { kind: 'stop', reason: { t: 'sesión terminada' } }, now);
       botRecap(s, now, true);
       chrome.alarms.clear(BOT_ALARM);

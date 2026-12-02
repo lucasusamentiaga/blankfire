@@ -3,6 +3,17 @@
     "ai": false
   },
   "releases": {
+    "1.29.4": {
+      "date": "2026-12-02",
+      "es": [
+        "Gráfico del valor de la sesión: ves de un vistazo si vas ganando o perdiendo, con cada compra y venta marcada (pasa el ratón por un punto para ver cuál fue)",
+        "Barra «Ahora mismo»: dice qué está haciendo el bot y cuánto falta para su próxima búsqueda, con una barra que se va llenando"
+      ],
+      "en": [
+        "Session value chart: see at a glance whether you're up or down, with every buy and sell marked (hover a dot to see which one)",
+        "«Right now» bar: tells you what the bot is doing and how long until its next search, with a filling bar"
+      ]
+    },
     "1.29.3": {
       "date": "2026-12-02",
       "es": [

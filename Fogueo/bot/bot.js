@@ -81,6 +81,56 @@ function header(s) {
   </header>`;
 }
 
+// ---------- Ahora mismo: qué hace el bot y cuándo vuelve a mirar ----------
+function nowStrip(s) {
+  const c = s.config, t = paceTimes(c, DESKTOP), n = Object.keys(s.positions).length;
+  const watch = fmtDuration(t.watchMin * 60e3);
+  const openTxt = (n) => n === 1 ? tr('su posición abierta') : tr('sus {n} abiertas', { n });
+  if (s.status === 'paused') return `<div class="now paused" role="status"><span class="pulse"></span><p><b>${tr('En pausa.')}</b> ${n ? tr('Vigila {o} cada {w}; no compra nada nuevo.', { o: openTxt(n), w: watch }) : tr('No compra nada nuevo hasta que pulses «Reanudar».')}</p></div>`;
+  if (s.status !== 'running') return '';
+  const full = n >= c.maxOpen, broke = s.balance < 0.01;
+  const elapsed = Math.max(0, Date.now() - (s.lastScanAt || s.startedAt)), left = Math.max(0, t.scanMs - elapsed);
+  let msg;
+  if (s.lastGuard) msg = `<b>${tr('Descansando:')}</b> ${say(s.lastGuard)}.`;
+  else if (full) msg = `<b>${tr('Todas las plazas ocupadas.')}</b> ${tr('Vigila {o} cada {w} y vuelve a buscar cuando cierre alguna.', { o: openTxt(n), w: watch })}`;
+  else if (broke) msg = `<b>${tr('Sin saldo libre.')}</b> ${tr('Espera a vender para volver a comprar.')}`;
+  else msg = `<b>${left < 1500 ? tr('Buscando monedas ahora…') : tr('Próxima búsqueda en {t}', { t: fmtDuration(left) })}</b> ${n ? tr('· vigila {o} cada {w}', { o: openTxt(n), w: watch }) : tr('· busca cada {t} entre las más activas de Solana', { t: fmtDuration(t.scanMs) })}`;
+  const bar = !full && !broke && !s.lastGuard ? `<span class="now-bar" aria-hidden="true"><i style="animation-duration:${t.scanMs}ms;animation-delay:-${Math.min(elapsed, t.scanMs)}ms"></i></span>` : '';
+  return `<div class="now${s.lastGuard ? ' rest' : ''}" role="status"><span class="pulse"></span><p>${msg}</p>${bar}</div>`;
+}
+
+// ---------- Gráfico del valor de la sesión, con las compras y ventas marcadas ----------
+function valueChart(s, eqNow) {
+  const c = s.config, now = s.endedAt || Date.now();
+  const pts = [...(s.eq || [[s.startedAt, c.budgetSol]])];
+  if (!s.endedAt) pts.push([now, eqNow]);
+  const t0 = s.startedAt, t1 = Math.max(now, t0 + 90e3);
+  const vals = pts.map((p) => p[1]).concat(c.budgetSol);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max((hi - lo) * 0.18, c.budgetSol * 0.01);
+  lo -= pad; hi += pad;
+  const X = (t) => ((t - t0) / (t1 - t0)) * 100, Y = (v) => (1 - (v - lo) / (hi - lo)) * 100;
+  const valAt = (t) => { let v = pts[0][1]; for (const p of pts) { if (p[0] > t) break; v = p[1]; } return v; };
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(2)} ${Y(p[1]).toFixed(2)}`).join(' ');
+  const area = `${line} L${X(pts.at(-1)[0]).toFixed(2)} 100 L${X(pts[0][0]).toFixed(2)} 100 Z`;
+  const up = eqNow >= c.budgetSol;
+  const buys = s.log.filter((l) => l.kind === 'buy').map((l) => `<i class="mk buy" style="left:${X(l.at)}%;top:${Y(valAt(l.at))}%" title="${esc(tr('Compra {s} · {v} SOL', { s: l.symbol, v: fmtSol(l.sol) }))}"></i>`);
+  const sells = s.closed.map((x) => `<i class="mk sell ${x.pnlSol >= 0 ? 'up' : 'down'}" style="left:${X(x.closedAt)}%;top:${Y(valAt(x.closedAt))}%" title="${esc(tr('Vende {s} · {p}', { s: x.symbol, p: `${fmtSol(x.pnlSol, { sign: true })} SOL (${fmtPct(x.pnlPct, 1, { sign: true })})` }))}"></i>`);
+  const few = pts.length < 3;
+  return `<figure class="vchart ${up ? 'up' : 'down'}" aria-label="${esc(tr('Valor de la sesión desde el inicio: {v} SOL', { v: fmtSol(eqNow) }))}">
+    <div class="vc-plot">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <line class="base" x1="0" x2="100" y1="${Y(c.budgetSol).toFixed(2)}" y2="${Y(c.budgetSol).toFixed(2)}"/>
+        <path class="area" d="${area}"/><path class="line" d="${line}"/>
+      </svg>
+      <span class="vc-base" style="top:${Y(c.budgetSol)}%">${tr('inicio {v}', { v: fmtSol(c.budgetSol) })}</span>
+      ${buys.slice(-60).join('')}${sells.slice(-60).join('')}
+      ${few ? `<span class="vc-empty">${tr('El gráfico se dibuja según pasa el tiempo y opera.')}</span>` : ''}
+    </div>
+    <figcaption class="vc-x num"><span>${time(t0)}</span><span class="vc-key"><i class="mk buy"></i>${tr('compra')}<i class="mk sell up"></i>${tr('venta con ganancia')}<i class="mk sell down"></i>${tr('con pérdida')}</span><span>${s.endedAt ? time(now) : tr('ahora')}</span></figcaption>
+  </figure>`;
+}
+
 function ledger(s) {
   const c = s.config;
   const eq = s.balance + Object.values(s.positions).reduce((a, p) => a + (p.valueSol ?? p.costSol), 0);
@@ -91,14 +141,15 @@ function ledger(s) {
   // Lo que se han llevado las comisiones (cerradas + lo que costaría salir de las abiertas).
   const fees = s.closed.reduce((a, x) => a + (x.feesSol || 0), 0) + Object.values(s.positions).reduce((a, p) => a + (p.rtCostSol || 0), 0);
   return `<section class="ledger" aria-label="${esc(tr('Números de la sesión'))}">
+    ${nowStrip(s)}
     <dl>
       <div><dt>${tr('Valor de la sesión')}</dt><dd class="num big">${fmtSol(eq)} <small>/ ${fmtSol(c.budgetSol)} SOL</small></dd></div>
       <div><dt>${tr('Resultado')}</dt><dd class="num ${tone(res)}">${fmtSol(res, { sign: true })} SOL <small>${fmtPct(resPct, 1, { sign: true })}</small></dd></div>
       <div><dt>${tr('Operaciones')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
       <div><dt>${tr('En comisiones')}</dt><dd class="num">${fmtSol(fees)} <small>SOL</small></dd></div>
       <div><dt>${tr('Abiertas')}</dt><dd class="num">${nOpen} <small>/ ${c.maxOpen}</small></dd></div>
-      <div><dt>${tr('Busca monedas solo')}</dt><dd class="num">${s.lastScanAt ? tr('hace {t}', { t: fmtDuration(Math.max(0, Date.now() - s.lastScanAt)) }) : '—'}</dd></div>
     </dl>
+    ${valueChart(s, eq)}
     <div class="lossmeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lossUsed * 100)}" aria-label="${esc(tr('Pérdida máxima de la sesión'))}">
       <span class="lm-track"><i style="width:${(lossUsed * 100).toFixed(1)}%" class="${lossUsed > 0.66 ? 'hot' : ''}"></i></span>
       <span class="lm-txt">${tr('Freno de pérdida: se para solo al {p}', { p: fmtPct(-c.maxLossPct, 0) })}</span>

@@ -523,3 +523,36 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .btn.line { background: none; border: 1px solid var(--fx-line); color: var(--fx-ink); }
 .btn.line:hover { background: var(--fx-raise); border-color: var(--fx-ink-3); }
 .btn svg { width: 15px; height: 15px; flex: none; }
+
+/* ---------- «Ahora mismo»: una frase y una barra que se llena hasta la próxima búsqueda ---------- */
+.now { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 14px 12px; margin-bottom: 18px; border-radius: var(--fx-r); background: var(--fx-raise); overflow: hidden; }
+.now p { margin: 0; font-size: 13.5px; color: var(--fx-ink-2); text-wrap: pretty; }
+.now p b { color: var(--fx-ink); font-weight: 600; }
+.now .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fx-up); box-shadow: 0 0 0 0 var(--fx-up); animation: pulse 2s var(--fx-ease) infinite; }
+.now.paused .pulse, .now.rest .pulse { background: var(--fx-brand); animation: none; }
+.now-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--fx-line-soft); }
+.now-bar i { position: absolute; inset: 0; transform-origin: left; background: var(--fx-brand); animation: fill linear both; }
+@keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 oklch(0.72 0.17 150 / 0.55); } 70%, 100% { box-shadow: 0 0 0 8px oklch(0.72 0.17 150 / 0); } }
+@media (prefers-reduced-motion: reduce) { .now .pulse { animation: none; } .now-bar i { animation: none; transform: scaleX(0.5); opacity: 0.4; } }
+
+/* ---------- Gráfico del valor de la sesión ---------- */
+.vchart { margin: 18px 0 4px; }
+.vc-plot { position: relative; height: 132px; }
+.vc-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.vchart .line { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.vchart .area { stroke: none; opacity: 0.1; }
+.vchart.up .line { stroke: var(--fx-up); } .vchart.up .area { fill: var(--fx-up); }
+.vchart.down .line { stroke: var(--fx-down); } .vchart.down .area { fill: var(--fx-down); }
+.vchart .base { stroke: var(--fx-ink-3); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.vc-base { position: absolute; right: 0; transform: translateY(-120%); font-size: 11.5px; color: var(--fx-ink-3); font-family: var(--fx-font-num); }
+.vc-empty { position: absolute; left: 0; top: 8px; font-size: 12.5px; color: var(--fx-ink-3); }
+.mk { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 2px solid var(--fx-bg); }
+.mk.buy { background: var(--fx-brand); border-radius: 2px; transform: rotate(45deg); }
+.mk.sell.up { background: var(--fx-up); } .mk.sell.down { background: var(--fx-down); }
+.vc-plot .mk { cursor: help; }
+.vc-x { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; font-size: 11.5px; color: var(--fx-ink-3); }
+.vc-key { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.vc-key .mk { position: static; margin: 0 2px 0 8px; display: inline-block; }
+.vc-key .mk.buy { margin-left: 0; }
+@media (max-width: 520px) { .vc-key { display: none; } }
