@@ -1,5 +1,5 @@
 // Rendimiento y «qué cerebros aciertan»: las cuentas que enseña la columna lateral del bot.
-import { perfStats, brainScorecard, PERF_RELIABLE, learnModel, learnAdjust, decide, LEARN_MIN, cleanConfig, filterPair, BOT_DEFAULTS } from '../Fogueo/lib/bot.js';
+import { perfStats, brainScorecard, PERF_RELIABLE, learnModel, learnAdjust, decide, LEARN_MIN, cleanConfig, filterPair, BOT_DEFAULTS, learnedExitCfg, trainConfig, paceTimes } from '../Fogueo/lib/bot.js';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); };
 const near = (a, b, e = 1e-9) => Math.abs(a - b) < e;
 
@@ -55,4 +55,17 @@ ok(decide({ ...base, learn: { adj: 0, minAdj: 0.15 } }, cfg).action === 'skip', 
 const pair = { chainId: 'solana', baseToken: { address: 'X' }, liquidity: { usd: 1e5 }, marketCap: 1e6, pairCreatedAt: Date.now() - 3600e3, volume: { h1: 1e5 }, txns: { h1: { buys: 100, sells: 50 } }, priceChange: { h1: 10 }, info: { socials: [{}] } };
 const why = filterPair(pair, cfg, { now: Date.now(), held: {}, recent: { X: Date.now() + 3 * 3600e3 } });
 ok(/stop/.test(why[0]?.t || ''), 'moneda castigada tras un stop: el filtro explica por qué no la toca');
+
+// --- Salidas aprendidas ---
+const ex = learnModel(Array.from({ length: 20 }, (_, i) => ({ pnlPct: i % 2 ? 8 : -6, feat: { liqMc: i }, peakPct: i % 2 ? 9 : 6, exit: i % 4 === 0 ? 'time' : i % 2 ? 'tp' : 'stop' })).concat(Array.from({ length: 6 }, () => ({ pnlPct: -2, feat: { liqMc: 1 }, exit: 'time' }))));
+ok(ex.exit.armPct === 5 && ex.exit.holdMul === 0.75, 'aprende a proteger antes y a salir antes de las que no se mueven');
+const c0 = cleanConfig({});
+const c1 = learnedExitCfg(c0, ex.exit);
+ok(c1.trailArmPct === 5 && c1.maxHoldMin === 15 && c1.stopPct === c0.stopPct, 'las salidas aprendidas solo se vuelven más prudentes');
+ok(learnedExitCfg({ ...c0, learn: false }, ex.exit).trailArmPct === c0.trailArmPct, 'con aprender apagado no toca las salidas');
+ok(learnedExitCfg({ ...c0, trailArmPct: 4 }, ex.exit).trailArmPct === 4, 'nunca afloja una salida que ya era más prudente');
+// --- Entrenar ---
+const tc = trainConfig(c0);
+ok(tc.training && tc.maxOpen === 5 && paceTimes(tc, true).scanMs === 12000 && paceTimes(tc, false).scanMs === 30000, 'entrenar: 5 a la vez, cada 12 s en escritorio y 30 s en Opera');
+ok(cleanConfig({ training: 'yes' }).training === false, 'el modo entrenamiento solo se activa a propósito');
 console.log(fails ? `${fails} fallos` : 'TODO OK'); process.exit(fails ? 1 : 0);

@@ -93,6 +93,7 @@ export function cleanConfig(c = {}) {
     solDropPct: n(c.solDropPct, d.solDropPct, 0, 20),
     avoidBadHours: c.avoidBadHours !== false,
     learn: c.learn !== false,
+    training: c.training === true,
     filters: {
       minLiqUsd: n(f.minLiqUsd, d.filters.minLiqUsd, 0, 1e8),
       minMcUsd: n(f.minMcUsd, d.filters.minMcUsd, 0, 1e10),
@@ -117,9 +118,18 @@ export function costSettings(settings, cfg) {
 }
 export function paceTimes(cfg, desktop = false) {
   const p = PACES[cfg?.pace] || PACES.balanced;
+  // Entrenamiento: lo más rápido que deja cada sitio (12 s en la app de escritorio, 30 s en Opera).
+  if (cfg?.training) return { scanMs: (desktop ? 12 : 30) * 1e3, watchMin: (desktop ? 5 : 30) / 60 };
   // En Opera el mínimo de Chrome es 30 s por vuelta; en la app de escritorio no hay ese límite.
   return { scanMs: Math.max(desktop ? 15 : 30, p.scanSec) * 1e3, watchMin: (desktop ? p.watchSec : 30) / 60 };
 }
+
+// ---------- Entrenamiento ----------
+// Opera mucho y rápido para que aprenda antes: entradas pequeñas, más a la vez, salidas cortas y un listón
+// bajo (explora también monedas «normales» para saber si de verdad pierden). Los vetos de seguridad siguen.
+// Nunca cuenta para desbloquear el dinero real ni se copia al copiloto ni al modo real.
+export const TRAIN = { sizePct: 8, maxOpen: 5, tpPct: 10, trailArmPct: 5, trailPct: 4, maxHoldMin: 6, minScore: 0.05, cooldownMin: 10, stopPct: 6, maxLossPct: 60, maxLossStreak: 0, solDropPct: 0, avoidBadHours: false };
+export function trainConfig(cfg) { return cleanConfig({ ...cfg, ...TRAIN, filters: { ...(cfg?.filters || {}) }, training: true }); }
 
 export function freshSession(config, now = Date.now()) {
   const cfg = cleanConfig(config);
@@ -522,7 +532,7 @@ export function learnModel(closed, { min = LEARN_MIN } = {}) {
   for (const c of all) if (c.creator && c.pnlPct < 0 && (c.exit === 'stop' || c.exit === 'halt')) badCreators[c.creator] = (badCreators[c.creator] || 0) + 1;
   const rows = all.filter((c) => c.feat || c.brains);
   const n = rows.length, trust = n / (n + LEARN_K);
-  const out = { n, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators };
+  const out = { n, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators, exit: {} };
   if (n < min) return out;
   const val = (c, k) => { const v = c.brains?.[k] ?? c.feat?.[k]; return Number.isFinite(v) ? v : null; };
   const mean = (g) => g.reduce((a, c) => a + c.pnlPct, 0) / g.length;
@@ -546,6 +556,15 @@ export function learnModel(closed, { min = LEARN_MIN } = {}) {
     if (m < 0) { out.minAdj = clamp(-m / 100, 0, 0.08) * trust; out.minWhy = { kind: 'up', avg: m }; }
     else if (m > 3 && mean(sc) > 0) { out.minAdj = -0.03 * trust; out.minWhy = { kind: 'down', avg: m }; }
   }
+  // 4) Salidas: si muchas perdedoras llegaron a ir ganando, protege antes; si las que salen por tiempo pierden, sale antes.
+  const pk = rows.filter((c) => Number.isFinite(c.peakPct));
+  const losers = pk.filter((c) => c.pnlPct < 0);
+  if (losers.length >= 8) {
+    const f = losers.filter((c) => c.peakPct >= 5).length / losers.length;
+    if (f >= 0.35) out.exit.armPct = 5, out.exit.armWhy = f;
+  }
+  const timed = rows.filter((c) => c.exit === 'time');
+  if (timed.length >= 8 && mean(timed) < 0) out.exit.holdMul = 0.75, out.exit.holdWhy = mean(timed);
   // 3) De dónde salen: las fuentes que le hacen perder pesan menos.
   const bySrc = {};
   for (const c of rows) if (c.src) (bySrc[c.src] ||= []).push(c);
@@ -555,6 +574,14 @@ export function learnModel(closed, { min = LEARN_MIN } = {}) {
     if (Math.abs(m) < 2) continue;
     out.src[k] = { n: g.length, avg: m, w: clamp(m / 150, -0.08, 0.05) * (g.length / (g.length + 20)), label: SRC_TXT[k] || k };
   }
+  return out;
+}
+// Salidas con lo aprendido (solo si aprender está encendido): nunca hace la salida más arriesgada, solo más prudente.
+export function learnedExitCfg(cfg, exit) {
+  if (!exit || cfg?.learn === false) return cfg;
+  const out = { ...cfg };
+  if (exit.armPct) out.trailArmPct = Math.min(cfg.trailArmPct, exit.armPct);
+  if (exit.holdMul) out.maxHoldMin = Math.max(5, Math.round(cfg.maxHoldMin * exit.holdMul));
   return out;
 }
 export function learnAdjust(model, { brains = {}, feat = {}, src = null, creator = null } = {}) {
@@ -856,9 +883,11 @@ export function cleanCopilot(c = {}) {
 // Todas las operaciones simuladas cerradas (sesión actual y anteriores guardadas).
 export function copilotGate(store) {
   const s = store?.session;
-  let trades = (store?.past || []).reduce((a, p) => a + (p.trades || 0), 0);
-  let net = (store?.past || []).reduce((a, p) => a + ((p.balance ?? p.budgetSol) - p.budgetSol), 0);
-  if (s) {
+  // El entrenamiento no cuenta: compra a propósito cosas peores para aprender.
+  const past = (store?.past || []).filter((p) => !p.training);
+  let trades = past.reduce((a, p) => a + (p.trades || 0), 0);
+  let net = past.reduce((a, p) => a + ((p.balance ?? p.budgetSol) - p.budgetSol), 0);
+  if (s && !s.config?.training) {
     trades += s.closed.length;
     net += s.closed.reduce((a, c) => a + c.pnlSol, 0);
   }

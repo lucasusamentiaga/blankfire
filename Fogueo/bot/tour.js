@@ -54,6 +54,8 @@ export function tourSteps(ctx) {
     { sel: '[data-tour="paces"]', title: tr('Elige un ritmo'), body: tr('Marca cada cuánto busca, cuánto aguanta y a qué ganancia vende. Para empezar, «Equilibrado».'), vis: paces(paceList) },
     { sel: '[data-tour="cost"]', title: tr('Lo que se llevan las comisiones'), body: tr('Cada entrada y salida paga comisiones. Este cuadro te dice cuánto tiene que ganar cada operación solo para no perder.'), vis: fees() },
     { sel: '[data-tour="council"]', title: tr('Los cerebros que deciden'), body: tr('Cada uno mira una cosa: seguridad, dinero que entra, tendencias, indicadores, el ánimo del mercado… Luego votan juntos. Si uno ve peligro, veta la compra.'), vis: council(councilNames) },
+    { sel: '[data-tour="train"]', title: tr('O ponlo a entrenar'), body: tr('«Entrenar» opera mucho y rápido: entradas pequeñas, varias a la vez, salidas cortas y un listón bajo para probar también monedas normales. Así aprende en horas lo que en modo normal tardaría días. No cuenta para el dinero real y nunca se copia.'),
+      vis: `<div class="tv-train"><div><b>${tr('Normal')}</b><small>${tr('busca cada 1 min · 2 a la vez · hasta 20 min')}</small></div><span class="tv-arrow">→</span><div><b>${tr('Entrenar')}</b><small>${tr('busca cada 12 s · 5 a la vez · hasta 6 min')}</small></div></div>` },
     { sel: '[data-tour="care"]', title: tr('Lo que ningún bot evita'), body: tr('Léelo una vez: un rug puede llegar después de comprar y el stop puede salir peor en caídas bruscas.') },
     { sel: '[data-tour="start"]', title: tr('Y a arrancar'), body: tr('Al pulsar aquí empieza a buscar solo. Puedes pausarlo o terminar cuando quieras.') },
     { title: tr('Listo'), body: tr('Vuelve a ver este recorrido cuando quieras con el botón «Recorrido» de arriba.'), last: true },
@@ -61,6 +63,7 @@ export function tourSteps(ctx) {
   return [
     { title: tr('Así funciona tu bot'), body: tr('Busca monedas él solo, las debate entre varios cerebros, compra las mejores y las vigila hasta vender. Te enseño cada parte de la pantalla.'),
       vis: pipeline([tr('Busca'), tr('cada {t}', { t: scanSec >= 60 ? `${scanSec / 60} min` : `${scanSec} s` })], [tr('Decide'), tr('varios cerebros')], [tr('Vigila'), tr('stop y objetivo')]) },
+    { sel: '[data-tour="trainbox"]', title: tr('Está entrenando'), body: tr('El anillo es cuánto se fía de lo aprendido; la barra, cuánto le falta para las 100 operaciones. Sus resultados no cuentan en «Cómo le va de verdad»: compra peor a propósito para aprender.') },
     { sel: '[data-tour="now"]', title: tr('Qué hace ahora mismo'), body: tr('Esta frase te dice qué está haciendo. La barra se llena hasta la próxima búsqueda; en «{p}» busca cada {t}.', { p: tr(paceName), t: scanSec >= 60 ? `${scanSec / 60} min` : `${scanSec} s` }), vis: fill(tr('Próxima búsqueda en {t}', { t: '24 s' })) },
     { sel: '[data-tour="numbers"]', title: tr('Tus números'), body: tr('«Valor de la sesión» es lo que tendrías si vendieras todo ahora, con las comisiones ya descontadas. «Resultado» es lo que ganas o pierdes.'), vis: numbers() },
     { sel: '[data-tour="chart"]', title: tr('El gráfico de la sesión'), body: tr('Verde si vas ganando, rojo si vas perdiendo. La raya discontinua es con lo que empezaste. Pasa el ratón por un punto para ver qué compró o vendió.'), vis: spark() },

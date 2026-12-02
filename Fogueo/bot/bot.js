@@ -71,7 +71,7 @@ function header(s) {
     <div class="id">
       <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M57 5C61 25 79 38 79 62A29 29 0 0 1 21 62C21 47 28 38 36 31C37 39 41 43 45 45C43 31 49 17 57 5ZM50 48.5A13.5 13.5 0 0 1 50 75.5A13.5 13.5 0 0 1 50 48.5Z"/></svg>
       <div class="id-t">
-        <div class="id-r"><h1>${tr('Bot de práctica')}</h1><span class="status st-${cls}"><i></i>${tr(label)}</span>${s && live ? `<span class="chip">${tr(PACE_TXT[s.config.pace]?.[0] || 'Equilibrado')}</span>` : ''}</div>
+        <div class="id-r"><h1>${tr('Bot de práctica')}</h1><span class="status st-${cls}"><i></i>${tr(label)}</span>${s && live ? (s.config.training ? `<span class="chip train">${tr('Entrenando')}</span>` : `<span class="chip">${tr(PACE_TXT[s.config.pace]?.[0] || 'Equilibrado')}</span>`) : ''}</div>
         <p class="paper">${tr('SOL de práctica con saldo propio: no toca tu cuenta de Blankfire ni ninguna wallet.')}</p>
       </div>
     </div>
@@ -98,6 +98,24 @@ function nowStrip(s) {
   else msg = `<b>${left < 1500 ? tr('Buscando monedas ahora…') : tr('Próxima búsqueda en {t}', { t: fmtDuration(left) })}</b> ${n ? tr('· vigila {o} cada {w}', { o: openTxt(n), w: watch }) : tr('· busca cada {t} entre las más activas de Solana', { t: fmtDuration(t.scanMs) })}`;
   const bar = !full && !broke && !s.lastGuard ? `<span class="now-bar" aria-hidden="true"><i style="animation-duration:${t.scanMs}ms;animation-delay:-${Math.min(elapsed, t.scanMs)}ms"></i></span>` : '';
   return `<div data-tour="now" class="now${s.lastGuard ? ' rest' : ''}" role="status"><span class="pulse"></span><p>${msg}</p>${bar}</div>`;
+}
+
+// ---------- Entrenamiento: cuánto lleva y cuánto ha aprendido ----------
+function trainStrip(s) {
+  if (!s.config.training) return '';
+  const mins = Math.max(1, ((s.endedAt || Date.now()) - s.startedAt) / 60e3);
+  const n = s.closed.length, perH = (n / mins) * 60;
+  const all = [...(store.pastClosed || []), ...s.closed];
+  const M = learnModel(all);
+  const goal = PERF_RELIABLE, done = Math.min(1, M.n / goal);
+  return `<div class="trainbox" data-tour="trainbox">
+    <div class="tb-ring" style="--p:${Math.round(M.trust * 100)}" title="${esc(tr('Se fía un {p} % de lo aprendido', { p: Math.round(M.trust * 100) }))}"><b class="num">${Math.round(M.trust * 100)}<small>%</small></b></div>
+    <div class="tb-t">
+      <p><b>${tr('Entrenando')}</b> · ${tr('{n} operaciones en {t}', { n, t: fmtDuration(mins * 60e3) })}${n ? ` · <span class="num">${tr('{r} por hora', { r: perH.toFixed(perH < 10 ? 1 : 0).replace('.', getLang() === 'en' ? '.' : ',') })}</span>` : ''}</p>
+      <span class="tb-bar"><i style="width:${(done * 100).toFixed(1)}%"></i></span>
+      <small>${M.n < M.min ? tr('{n} de {m} operaciones para empezar a corregirse', { n: M.n, m: M.min }) : tr('Aprende de {n} operaciones y se fía un {p} % · objetivo: {g}', { n: M.n, p: Math.round(M.trust * 100), g: goal })}</small>
+    </div>
+  </div>`;
 }
 
 // ---------- Gráfico del valor de la sesión, con las compras y ventas marcadas ----------
@@ -143,6 +161,7 @@ function ledger(s) {
   const fees = s.closed.reduce((a, x) => a + (x.feesSol || 0), 0) + Object.values(s.positions).reduce((a, p) => a + (p.rtCostSol || 0), 0);
   return `<section class="ledger" aria-label="${esc(tr('Números de la sesión'))}">
     ${nowStrip(s)}
+    ${trainStrip(s)}
     <dl data-tour="numbers">
       <div><dt>${tr('Valor de la sesión')}</dt><dd class="num big">${fmtSol(eq)} <small>/ ${fmtSol(c.budgetSol)} SOL</small></dd></div>
       <div><dt>${tr('Resultado')}</dt><dd class="num ${tone(res)}">${fmtSol(res, { sign: true })} SOL <small>${fmtPct(resPct, 1, { sign: true })}</small></dd></div>
@@ -525,9 +544,10 @@ const fmtFeat = (k, v) => {
 // ---------- Cómo le va de verdad (todas tus sesiones) ----------
 const EXIT_SHORT = { tp: 'Objetivo', trail: 'Sigue al precio', stop: 'Stop', time: 'Sin movimiento', halt: 'Freno', manual: 'A mano', other: 'Otras' };
 function perfBlock() {
-  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const every = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const all = every.filter((c) => !c.train), nTrain = every.length - all.length;   // el entrenamiento compra peor a propósito: aquí no cuenta
   const P = perfStats(all);
-  if (!P.n) return `<section class="side-s perf" data-tour="perf"><h3>${tr('Cómo le va de verdad')}</h3><p class="empty sm">${tr('Cuando cierre su primera operación verás aquí si gana de verdad, ya con comisiones.')}</p></section>`;
+  if (!P.n) return `<section class="side-s perf" data-tour="perf"><h3>${tr('Cómo le va de verdad')}</h3><p class="empty sm">${tr(nTrain ? 'Aquí solo cuentan las sesiones normales: el entrenamiento compra peor a propósito para aprender.' : 'Cuando cierre su primera operación verás aquí si gana de verdad, ya con comisiones.')}</p></section>`;
   const rel = Math.min(1, P.n / P.reliable);
   const exits = Object.entries(P.byExit).sort((a, b) => b[1].n - a[1].n);
   const maxN = Math.max(...exits.map(([, v]) => v.n));
@@ -548,6 +568,7 @@ function perfBlock() {
       <span class="pf-rel-t"><i style="width:${(rel * 100).toFixed(1)}%" class="${rel >= 1 ? 'ok' : ''}"></i></span>
       <small>${rel >= 1 ? tr('{n} operaciones: ya es una muestra para fiarse', { n: P.n }) : tr('{n} de {m} operaciones: hasta ahí puede ser suerte', { n: P.n, m: P.reliable })}</small>
     </div>
+    ${nTrain ? `<p class="muted sm2">${tr('Sin contar {n} operaciones de entrenamiento (sirven para aprender, no para medir).', { n: nTrain })}</p>` : ''}
   </section>`;
 }
 
@@ -587,6 +608,7 @@ function learnBlock() {
       ? `<div class="lr-prog"><span class="pf-rel-t"><i style="width:${(M.n / M.min) * 100}%"></i></span><small>${tr('{n} de {m} operaciones para empezar a corregirse', { n: M.n, m: M.min })}</small></div>`
       : `<div class="lr-trust"><span class="lr-ring" style="--p:${trust}" aria-hidden="true"></span><p><b>${tr('Se fía un {p} % de lo aprendido', { p: trust })}</b><span>${tr('con {n} operaciones; con más, se fía más', { n: M.n })}</span></p></div>
         ${lines.length ? `<p class="lr-sub">${tr('Así cambia la nota de una moneda nueva (hasta ±0,04 cada señal):')}</p><ul class="lr">${lines.join('')}</ul>` : `<p class="muted sm2">${tr('Todavía no ve diferencias claras entre sus ganadoras y sus perdedoras: no toca nada.')}</p>`}
+        ${M.exit.armPct || M.exit.holdMul ? `<p class="lr-min">${[M.exit.armPct ? tr('Protege antes: {p} de sus perdedoras llegaron a ir ganando un 5 %, así que sigue al precio desde +{a} %.', { p: fmtPct(M.exit.armWhy * 100, 0), a: M.exit.armPct }) : '', M.exit.holdMul ? tr('Sale antes de las que no se mueven: las que vendía por tiempo perdían de media {p}.', { p: fmtPct(M.exit.holdWhy, 1, { sign: true }) }) : ''].filter(Boolean).join(' ')}</p>` : ''}
         ${M.minWhy ? `<p class="lr-min">${M.minWhy.kind === 'up' ? tr('Sube el listón {d}: sus compras con la nota más justa pierden de media {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) }) : tr('Baja el listón {d}: hasta sus compras con la nota más justa ganan {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) })}</p>` : ''}`}
     ${nBad || banned ? `<ul class="lr-mem">${banned ? `<li>${tr(banned === 1 ? '1 moneda castigada 6 h tras perder con un stop' : '{n} monedas castigadas 6 h tras perder con un stop', { n: banned })}</li>` : ''}${nBad ? `<li>${tr(nBad === 1 ? '1 creador que ya le hizo perder: resta a sus monedas' : '{n} creadores que ya le hicieron perder: resta a sus monedas', { n: nBad })}</li>` : ''}</ul>` : ''}
     ${on ? '' : `<p class="muted sm2">${tr('Apagado: decide solo con las reglas fijas. Lo aprendido se guarda igualmente.')}</p>`}
@@ -737,7 +759,13 @@ function intro(cfg, past) {
         ${btBlock()}
       </fieldset>
       ${costBox(cfg)}
-      <button class="btn primary big" data-tour="start" type="submit">${tr('Arrancar práctica')}</button>
+      <div class="starts">
+        <button class="btn primary big" data-tour="start" type="submit" name="mode" value="run">${tr('Arrancar práctica')}</button>
+        <div class="train-cta" data-tour="train">
+          <button class="btn big train" type="submit" name="mode" value="train"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14.5 7.5 9l3 3L17 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 5H17v4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>${tr('Entrenar')}</button>
+          <p>${tr('Opera mucho y rápido para aprender antes: entradas pequeñas, hasta {n} a la vez, salidas cortas. No cuenta para el dinero real y nunca se copia.', { n: 5 })}</p>
+        </div>
+      </div>
     </form>
     ${brainPreview()}
     <h3>${tr('Ten cuidado con')}</h3>
@@ -939,7 +967,7 @@ document.addEventListener('submit', async (e) => {
     budgetDraft = null;
     const form = $('form[data-form="cfg"]');
     document.activeElement?.blur?.();
-    await act('botStart', { config: { ...(form ? readCfg(form) : {}), budgetSol: budget } });
+    await act('botStart', { config: { ...(form ? readCfg(form) : {}), budgetSol: budget }, train: e.submitter?.value === 'train' });
   }
 });
 document.addEventListener('input', (e) => {

@@ -758,3 +758,29 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .tv-learn ul { list-style: none; margin: 0; padding: 0; flex: 1; display: grid; gap: 6px; }
 .tv-learn li { display: flex; justify-content: space-between; gap: 10px; }
 .tv-learn b.up { color: var(--fx-up); } .tv-learn b.down { color: var(--fx-down); }
+
+/* ---------- Entrenar ---------- */
+.starts { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.train-cta { display: grid; gap: 6px; max-width: 360px; }
+.train-cta p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--fx-ink-3); text-wrap: pretty; }
+.btn.train { justify-self: start; gap: 8px; background: var(--fx-raise-2); color: var(--fx-ink); outline: 1px solid var(--fx-line); outline-offset: -1px; }
+.btn.train svg { width: 18px; height: 18px; color: var(--fx-info); }
+.btn.train:hover { background: var(--fx-line); }
+.chip.train { color: var(--fx-info); background: var(--fx-info-wash); outline: none; }
+.trainbox { display: flex; align-items: center; gap: 14px; margin: -6px 0 18px; padding: 12px 14px; border-radius: var(--fx-r); background: var(--fx-info-wash); }
+.tb-ring { flex: none; position: relative; width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(var(--fx-info) calc(var(--p) * 1%), oklch(1 0 0 / 0.08) 0); display: grid; place-items: center; }
+.tb-ring::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--fx-bg); }
+.tb-ring b { position: relative; font-size: 13px; color: var(--fx-ink); }
+.tb-t { flex: 1; display: grid; gap: 6px; min-width: 0; }
+.tb-t p { margin: 0; font-size: 13.5px; color: var(--fx-ink-2); }
+.tb-t p b { color: var(--fx-info); }
+.tb-bar { height: 4px; border-radius: 2px; background: oklch(1 0 0 / 0.08); overflow: hidden; }
+.tb-bar i { display: block; height: 100%; background: var(--fx-info); transition: width 0.6s var(--fx-ease); }
+.tb-t small { font-size: 12px; color: var(--fx-ink-3); }
+@media (prefers-reduced-motion: reduce) { .tb-bar i { transition: none; } }
+.tv-train { display: flex; align-items: center; gap: 14px; }
+.tv-train div { display: grid; gap: 2px; }
+.tv-train b { font-family: var(--fx-font-display); font-size: 18px; color: var(--fx-ink); }
+.tv-train div:last-child b { color: var(--fx-info); }
+.tv-train small { font-size: 11.5px; color: var(--fx-ink-3); }
+.tb-ring b small { font-size: 9px; color: var(--fx-ink-3); }

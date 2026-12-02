@@ -3,6 +3,21 @@
     "ai": false
   },
   "releases": {
+    "1.33.0": {
+      "date": "2026-12-02",
+      "es": [
+        "Nuevo botón «Entrenar»: opera mucho y rápido para aprender antes (busca cada 12 s en la app de escritorio, entradas pequeñas, hasta 5 a la vez, salidas cortas y un listón bajo para probar también monedas normales). Los vetos de seguridad siguen",
+        "El entrenamiento no cuenta para desbloquear el dinero real, nunca se copia al copiloto ni al modo real y no entra en «Cómo le va de verdad»; lo aprendido sí se queda para las sesiones normales",
+        "Franja de entrenamiento: cuántas operaciones lleva, cuántas por hora y cuánto se fía de lo aprendido",
+        "Salidas que aprenden: si muchas perdedoras llegaron a ir ganando un 5 %, empieza a seguir el precio antes; si las que vende por tiempo pierden, sale antes. Solo se vuelven más prudentes, nunca más arriesgadas"
+      ],
+      "en": [
+        "New «Train» button: trades a lot, fast, to learn sooner (searches every 12 s in the desktop app, small entries, up to 5 at once, short exits and a low bar so it also tries ordinary coins). Safety vetoes still apply",
+        "Training doesn't count towards unlocking real money, is never copied to the copilot or real mode and stays out of «How it's really doing»; what it learns does carry over to normal sessions",
+        "Training strip: how many trades so far, how many per hour and how much it trusts what it learned",
+        "Exits that learn: if many losers were once up 5 %, it starts trailing sooner; if the ones it sells on time lose, it exits sooner. They only get more careful, never riskier"
+      ]
+    },
     "1.32.0": {
       "date": "2026-12-02",
       "es": [

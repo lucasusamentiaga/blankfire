@@ -12,7 +12,7 @@ import {
   cleanCopilot, copilotGate, signalsToday, COPILOT_DEFAULTS,
   safetyAgent, indicators, indicatorAgent, guardrails, checklist,
   costSettings, paceTimes, applyPace,
-  structureAgent, featuresOf, learnModel, learnAdjust,
+  structureAgent, featuresOf, learnModel, learnAdjust, learnedExitCfg, trainConfig,
 } from './lib/bot.js';
 import { creatorHistory } from './lib/creator.js';
 import { comparePaces } from './lib/backtest.js';
@@ -1587,7 +1587,7 @@ function botClose(s, key, quote, sol, settings, exit, now) {
   const ch = quote?.priceUsd > 0 ? (quote.priceUsd / p.entryPrice - 1) * 100 : null;
   s.balance += netSol;
   const pnlSol = netSol - p.costSol, pnlPct = (netSol / p.costSol - 1) * 100;
-  s.closed.push({ symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, costSol: p.costSol, netSol, pnlSol, pnlPct, exit, ch, score: p.score, feesSol: p.rtCostSol ?? null, feat: p.feat || null, brains: p.brains || null, src: p.src || null, creator: p.creator || null, learnAdj: p.learnAdj ?? null, peakPct: p.peak && p.entryPrice ? (p.peak / p.entryPrice - 1) * 100 : null });
+  s.closed.push({ symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, costSol: p.costSol, netSol, pnlSol, pnlPct, exit, ch, score: p.score, feesSol: p.rtCostSol ?? null, feat: p.feat || null, brains: p.brains || null, src: p.src || null, creator: p.creator || null, learnAdj: p.learnAdj ?? null, peakPct: p.peak && p.entryPrice ? (p.peak / p.entryPrice - 1) * 100 : null, train: s.config.training || undefined });
   if (s.closed.length > 500) s.closed.splice(0, s.closed.length - 500);
   delete s.positions[key];
   // La espera para volver a tocarla cuenta desde que la VENDE (no desde que la compró).
@@ -1660,6 +1660,7 @@ async function botScan(s, settings, sol, now, store = {}) {
   // Lo aprendido de todas sus operaciones (esta sesión y las anteriores): una vez por búsqueda.
   const model = s.config.learn !== false ? learnModel([...past, ...s.closed]) : null;
   s.learnN = model?.n ?? null;
+  s.learnExit = model && Object.keys(model.exit).length ? model.exit : null;
   // Embudo de esta búsqueda, para el mapa de cerebros de la pantalla del bot.
   s.lastScan = { at: now, seen: pairs.length, pass: keep.length, debated: top.length, bought: 0 };
   for (const [ci, c] of top.entries()) {
@@ -1755,7 +1756,7 @@ async function botTick({ forceScan = false } = {}) {
         p.peak = Math.max(p.peak || p.entryPrice, quote.priceUsd);
         const sim = simulateSell({ qty: p.qty, quote, solUsd: sol, settings: { ...settings, sellSlippagePct: 99 } });
         if (Number.isFinite(sim.netSol)) p.valueSol = Math.max(0, sim.netSol);
-        const ex = exitReason(p, quote.priceUsd, s.config, now);
+        const ex = exitReason(p, quote.priceUsd, learnedExitCfg(s.config, s.learnExit), now);
         if (ex) botClose(s, k, quote, sol, settings, ex.id, now);
       }
       if (lossHit(s, sessionEquity(s))) {
@@ -1802,9 +1803,9 @@ function copilotProcess(store, now = Date.now()) {
   const from = store.copilotSeenAt || s.startedAt;
   const fresh = s.log.filter((l) => l.at > from && (l.kind === 'buy' || l.kind === 'sell'));
   store.copilotSeenAt = Math.max(from, ...s.log.map((l) => l.at));
-  if (fresh.length) realMirror(fresh, store);   // modo automático con dinero real (si está encendido)
+  if (fresh.length && !s.config.training) realMirror(fresh, store);   // modo automático con dinero real (nunca el entrenamiento)
   realRun(() => realRetry()).catch(() => {});   // ventas reales pendientes (wallet cerrada, red caída…)
-  if (!store.copilot.on || !copilotGate(store).ok) return;
+  if (s.config.training || !store.copilot.on || !copilotGate(store).ok) return;
   for (const l of fresh) {
     const url = `https://trade.padre.gg/trade/solana/${l.addr}`;
     if (l.kind === 'buy') {
@@ -1896,25 +1897,30 @@ Object.assign(handlers, {
       store.config = next;
       // El saldo de la sesión es fijo: los demás límites se aplican al momento, el saldo en la próxima sesión.
       if (store.session && ['running', 'paused'].includes(store.session.status)) {
-        store.session.config = { ...next, budgetSol: store.session.config.budgetSol };
+        store.session.config = store.session.config.training
+          ? { ...trainConfig(next), budgetSol: store.session.config.budgetSol }   // entrenando: tus filtros y el interruptor de aprender, ritmo de entrenamiento
+          : { ...next, budgetSol: store.session.config.budgetSol };
         pushLog(store.session, { kind: 'info', reason: { t: 'límites actualizados' } });
         chrome.alarms.create(BOT_ALARM, { periodInMinutes: botWatchMin(store.session.config) });
       }
       return store;
     });
   },
-  async botStart({ config } = {}) {
+  async botStart({ config, train = false } = {}) {
     const store = await botRun(async (store) => {
       if (store.session && ['running', 'paused'].includes(store.session.status)) throw new Error(tr('Ya hay una sesión en marcha.'));
       if (store.session) {
-        store.past = [{ id: store.session.id, startedAt: store.session.startedAt, endedAt: store.session.endedAt || Date.now(), budgetSol: store.session.config.budgetSol, balance: store.session.balance, trades: store.session.closed.length, status: store.session.status }, ...(store.past || [])].slice(0, 20);
+        store.past = [{ id: store.session.id, startedAt: store.session.startedAt, endedAt: store.session.endedAt || Date.now(), budgetSol: store.session.config.budgetSol, balance: store.session.balance, trades: store.session.closed.length, status: store.session.status, training: store.session.config.training || undefined }, ...(store.past || [])].slice(0, 20);
         // Operaciones de sesiones anteriores (solo lo necesario) para aprender las horas malas.
-        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol, pnlPct: c.pnlPct, feat: c.feat || null, exit: c.exit || null, feesSol: c.feesSol ?? null, brains: c.brains || null, src: c.src || null, creator: c.creator || null, score: c.score ?? null }))].slice(-1000);
+        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol, pnlPct: c.pnlPct, feat: c.feat || null, exit: c.exit || null, feesSol: c.feesSol ?? null, brains: c.brains || null, src: c.src || null, creator: c.creator || null, score: c.score ?? null, peakPct: c.peakPct ?? null, train: c.train || undefined }))].slice(-1500);
       }
       store.config = cleanConfig({ ...store.config, ...(config || {}), filters: { ...store.config?.filters, ...(config?.filters || {}) } });
       if (config?.usePace) store.config = cleanConfig(applyPace(store.config, config.pace));
-      store.session = freshSession(store.config);
-      pushLog(store.session, { kind: 'start', reason: { t: 'sesión iniciada con {b} SOL de práctica', v: { b: fmtSol(store.config.budgetSol) } } });
+      // Entrenar: misma configuración tuya, con los valores de entrenamiento solo para esta sesión.
+      store.session = freshSession(train ? trainConfig(store.config) : store.config);
+      pushLog(store.session, { kind: 'start', reason: train
+        ? { t: 'entrenamiento iniciado con {b} SOL de práctica: opera mucho y rápido para aprender', v: { b: fmtSol(store.config.budgetSol) } }
+        : { t: 'sesión iniciada con {b} SOL de práctica', v: { b: fmtSol(store.config.budgetSol) } } });
       return store;
     });
     chrome.alarms.create(BOT_ALARM, { periodInMinutes: botWatchMin(store.session?.config) });
