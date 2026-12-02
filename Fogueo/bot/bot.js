@@ -3,7 +3,7 @@ import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
 import { startTour, tourSeen, tourOpen } from './tour.js';
-import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades, perfStats, brainScorecard, PERF_RELIABLE } from '../lib/bot.js';
+import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades, perfStats, brainScorecard, PERF_RELIABLE, learnModel, LEARN_MIN } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -179,6 +179,7 @@ function decisionPanel(l) {
   const addr = esc(l.addr || '');
   return `<div class="dp">
     <ul class="council">${rows}</ul>
+    ${ag.learn && (ag.learn.adj || ag.learn.notes?.length) ? `<p class="learned"><b>${tr('Lo aprendido')}</b><span class="num ${tone(ag.learn.adj)}">${ag.learn.adj > 0 ? '+' : ''}${ag.learn.adj.toFixed(2).replace('.', getLang() === 'en' ? '.' : ',')}</span><span>${(ag.learn.notes || []).slice(0, 3).map((n) => say(n)).join(' · ') || tr('nada destacable')}</span></p>` : ''}
     ${d ? `<div class="debate2">${d.veto ? `<p class="veto">${tr('Veto')}: ${say(d.veto)}</p>` : ''}
       <div class="pros"><h5>${tr('A favor')}</h5><ul>${li(d.bull)}</ul></div>
       <div class="cons"><h5>${tr('En contra')}</h5><ul>${li(d.bear)}</ul></div></div>` : ''}
@@ -567,19 +568,28 @@ function brainScoreBlock() {
   </section>`;
 }
 
+const pts = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2).replace('.', getLang() === 'en' ? '.' : ',')}`;
 function learnBlock() {
   const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
-  const L = learnFromTrades(all);
-  if (!L.n) return '';
-  return `<section class="side-s learn">
-    <h3>${tr('Lo que funciona en tus operaciones')}</h3>
-    ${L.findings.length ? `<ul class="lf">${L.findings.map((f) => `<li>
-        <span class="lf-k">${tr(f.label)}</span>
-        <span class="lf-r"><span>${tr('más de {m}', { m: fmtFeat(f.key, f.med) })}</span><b class="num ${tone(f.hi.avg)}">${fmtPct(f.hi.avg, 1, { sign: true })}</b><small>${tr('{w} aciertos', { w: fmtPct(f.hi.win * 100, 0) })}</small></span>
-        <span class="lf-r"><span>${tr('hasta {m}', { m: fmtFeat(f.key, f.med) })}</span><b class="num ${tone(f.lo.avg)}">${fmtPct(f.lo.avg, 1, { sign: true })}</b><small>${tr('{w} aciertos', { w: fmtPct(f.lo.win * 100, 0) })}</small></span>
-      </li>`).join('')}</ul>
-      <p class="muted sm2">${tr('Media por operación tras comisiones, con {n} operaciones. Con menos de 50 puede ser casualidad: úsalo para ajustar filtros, no como verdad.', { n: L.n })}</p>`
-    : `<p class="muted sm2">${tr('Llevas {n} de {m} operaciones con datos. A partir de ahí verás qué tienen en común tus ganadoras.', { n: L.n, m: L.min })}</p>`}
+  const on = (store.session && ['running', 'paused'].includes(store.session.status) ? store.session.config : store.config)?.learn !== false;
+  const M = learnModel(all);
+  const nBad = Object.keys(M.badCreators).length;
+  const banned = Object.values(store.session?.seen || {}).filter((t) => t > Date.now()).length;
+  const sw = `<button class="switch" role="switch" aria-checked="${on}" data-act="learnToggle"><i></i><span>${tr(on ? 'Aprende solo' : 'Aprendizaje apagado')}</span></button>`;
+  const head = `<header class="lr-h"><h3>${tr('Lo que ha aprendido')}</h3>${sw}</header>`;
+  if (!all.length) return `<section class="side-s learn" data-tour="learn">${head}<p class="muted sm2">${tr('Cada operación que cierre le enseña algo. Con {m} empieza a corregirse solo: sube o baja la nota de las monedas parecidas a sus ganadoras o perdedoras.', { m: LEARN_MIN })}</p></section>`;
+  const trust = Math.round(M.trust * 100);
+  const lines = [];
+  for (const g of M.signals) lines.push(`<li><span class="lr-k">${esc(tr(g.label))}</span><span class="lr-v">${tr(g.gap > 0 ? 'más alto, sube la nota' : 'más alto, baja la nota')}</span><b class="num ${tone(g.w)}">±${pts(Math.abs(g.w)).slice(1)}</b></li>`);
+  for (const v of Object.values(M.src)) lines.push(`<li><span class="lr-k">${esc(tr(v.label))}</span><span class="lr-v">${fmtPct(v.avg, 1, { sign: true })}</span><b class="num ${tone(v.w)}">${pts(v.w)}</b></li>`);
+  return `<section class="side-s learn${on ? '' : ' off'}" data-tour="learn">${head}
+    ${M.n < M.min
+      ? `<div class="lr-prog"><span class="pf-rel-t"><i style="width:${(M.n / M.min) * 100}%"></i></span><small>${tr('{n} de {m} operaciones para empezar a corregirse', { n: M.n, m: M.min })}</small></div>`
+      : `<div class="lr-trust"><span class="lr-ring" style="--p:${trust}" aria-hidden="true"></span><p><b>${tr('Se fía un {p} % de lo aprendido', { p: trust })}</b><span>${tr('con {n} operaciones; con más, se fía más', { n: M.n })}</span></p></div>
+        ${lines.length ? `<p class="lr-sub">${tr('Así cambia la nota de una moneda nueva (hasta ±0,04 cada señal):')}</p><ul class="lr">${lines.join('')}</ul>` : `<p class="muted sm2">${tr('Todavía no ve diferencias claras entre sus ganadoras y sus perdedoras: no toca nada.')}</p>`}
+        ${M.minWhy ? `<p class="lr-min">${M.minWhy.kind === 'up' ? tr('Sube el listón {d}: sus compras con la nota más justa pierden de media {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) }) : tr('Baja el listón {d}: hasta sus compras con la nota más justa ganan {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) })}</p>` : ''}`}
+    ${nBad || banned ? `<ul class="lr-mem">${banned ? `<li>${tr(banned === 1 ? '1 moneda castigada 6 h tras perder con un stop' : '{n} monedas castigadas 6 h tras perder con un stop', { n: banned })}</li>` : ''}${nBad ? `<li>${tr(nBad === 1 ? '1 creador que ya le hizo perder: resta a sus monedas' : '{n} creadores que ya le hicieron perder: resta a sus monedas', { n: nBad })}</li>` : ''}</ul>` : ''}
+    ${on ? '' : `<p class="muted sm2">${tr('Apagado: decide solo con las reglas fijas. Lo aprendido se guarda igualmente.')}</p>`}
   </section>`;
 }
 
@@ -822,6 +832,13 @@ document.addEventListener('click', async (e) => {
   if (a === 'toggle') { const id = b.dataset.id; open.has(id) ? open.delete(id) : open.add(id); render(); return; }
   if (a === 'filter') { filter = b.dataset.f; render(); return; }
   if (a === 'tour') { openTour(); return; }
+  if (a === 'learnToggle') {
+    const live = store.session && ['running', 'paused'].includes(store.session.status);
+    const cur = (live ? store.session.config : store.config)?.learn !== false;
+    await act('botConfig', { config: { learn: !cur } });
+    toast(tr(cur ? 'Aprendizaje apagado: decide solo con las reglas fijas' : 'Aprendizaje encendido'));
+    return;
+  }
   if (a === 'lang') {
     const next = getLang() === 'en' ? 'es' : 'en';
     setLang(next); document.documentElement.lang = next;

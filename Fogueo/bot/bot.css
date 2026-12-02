@@ -724,3 +724,37 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .tv-perf b { font-family: var(--fx-font-display); font-weight: 800; font-size: 24px; }
 .tv-perf small { color: var(--fx-ink-3); }
 .pf-nums dd small { font-size: 11px; font-weight: 500; color: var(--fx-ink-3); }
+
+/* ---------- Lo que ha aprendido ---------- */
+.lr-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lr-h h3 { margin: 0; }
+.learn > .lr-h { margin-bottom: 12px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: var(--fx-r-sm); font-size: 12px; color: var(--fx-ink-2); }
+.switch:hover { background: var(--fx-raise); }
+.switch i { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--fx-line); transition: background 0.2s var(--fx-ease); }
+.switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fx-ink); transition: transform 0.2s var(--fx-ease); }
+.switch[aria-checked="true"] i { background: var(--fx-up); }
+.switch[aria-checked="true"] i::after { transform: translateX(12px); background: var(--fx-bg); }
+.learn.off .lr, .learn.off .lr-trust, .learn.off .lr-min { opacity: 0.5; }
+.lr-trust { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.lr-trust p { margin: 0; display: grid; gap: 2px; font-size: 13px; }
+.lr-trust p span { font-size: 12px; color: var(--fx-ink-3); }
+.lr-ring { flex: none; width: 34px; height: 34px; border-radius: 50%; background: conic-gradient(var(--fx-brand) calc(var(--p) * 1%), var(--fx-raise-2) 0); -webkit-mask: radial-gradient(circle, transparent 10px, #000 11px); mask: radial-gradient(circle, transparent 10px, #000 11px); }
+.lr-sub { margin: 0 0 8px; font-size: 12px; color: var(--fx-ink-3); }
+.lr { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
+.lr li { display: grid; grid-template-columns: 1fr auto 48px; align-items: center; gap: 10px; color: var(--fx-ink-2); }
+.lr-v { color: var(--fx-ink-3); font-size: 12px; }
+.lr li b { text-align: right; font-weight: 600; }
+.lr-min { margin: 0 0 10px; font-size: 12.5px; color: var(--fx-ink-2); padding: 8px 10px; border-radius: var(--fx-r-sm); background: var(--fx-raise); }
+.lr-mem { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; font-size: 12.5px; color: var(--fx-ink-2); }
+.lr-mem li::before { content: "↺ "; color: var(--fx-brand); }
+.lr-prog { display: grid; gap: 6px; }
+.lr-prog small { font-size: 12px; color: var(--fx-ink-3); }
+.learned { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 10px 0 0; padding: 8px 12px; border-radius: var(--fx-r-sm); background: var(--fx-raise); font-size: 12.5px; color: var(--fx-ink-2); }
+.learned b { color: var(--fx-ink); font-weight: 600; }
+.learned .num { font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .switch i, .switch i::after { transition: none; } }
+.tv-learn { display: flex; align-items: center; gap: 14px; }
+.tv-learn ul { list-style: none; margin: 0; padding: 0; flex: 1; display: grid; gap: 6px; }
+.tv-learn li { display: flex; justify-content: space-between; gap: 10px; }
+.tv-learn b.up { color: var(--fx-up); } .tv-learn b.down { color: var(--fx-down); }

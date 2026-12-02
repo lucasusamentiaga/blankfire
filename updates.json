@@ -3,6 +3,25 @@
     "ai": false
   },
   "releases": {
+    "1.32.0": {
+      "date": "2026-12-02",
+      "es": [
+        "El bot aprende de sí mismo: compara sus ganadoras con sus perdedoras y sube o baja la nota de las monedas parecidas (cada señal ±0,04 como mucho; empieza fiándose poco y se fía más con cada operación)",
+        "Listón que se ajusta solo: si sus compras con la nota más justa pierden, exige más para comprar",
+        "Memoria de errores: no vuelve a tocar en 6 h una moneda que le hizo perder con un stop, y resta nota a las monedas de creadores que ya le hicieron perder",
+        "Aprende qué fuentes le salen bien o mal (promocionadas, recién creadas, las más activas…)",
+        "Cada decisión enseña «Lo aprendido» y cuánto ha movido la nota; el bloque «Lo que ha aprendido» lo resume y se puede apagar con un interruptor",
+        "Cerebros afinados: el tamaño de la compra también tiene en cuenta lo aprendido, y un RSI de 85 o más ya no suma como «fuerza» (poco margen)"
+      ],
+      "en": [
+        "The bot learns from itself: it compares its winners with its losers and raises or lowers the score of similar coins (each signal ±0.04 at most; it starts trusting little and trusts more with each trade)",
+        "A bar that adjusts itself: if its buys with the lowest passing score lose, it demands more to buy",
+        "Memory of mistakes: it won't touch a coin for 6 h after losing on it with a stop, and coins from creators that already made it lose score lower",
+        "It learns which sources work for it (promoted, brand-new, most active…)",
+        "Every decision shows «Learned» and how much it moved the score; the «What it has learned» block sums it up and can be switched off",
+        "Tuned brains: buy size also takes what it learned into account, and an RSI of 85+ no longer counts as «strength» (little room left)"
+      ]
+    },
     "1.31.0": {
       "date": "2026-12-02",
       "es": [

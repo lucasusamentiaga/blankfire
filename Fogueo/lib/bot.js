@@ -31,6 +31,7 @@ export const BOT_DEFAULTS = {
   streakPauseMin: 30,    // …30 min (0 = sin descanso)
   solDropPct: 3,         // si SOL cae un 3 % en una hora, no compra (0 = no mirar)
   avoidBadHours: true,   // no compra en las horas en que el propio bot pierde de forma clara
+  learn: true,          // aprende de sus operaciones: ajusta la nota, el listón y la memoria de errores
   filters: {
     minLiqUsd: 15000,
     minMcUsd: 25000,
@@ -91,6 +92,7 @@ export function cleanConfig(c = {}) {
     streakPauseMin: Math.round(n(c.streakPauseMin, d.streakPauseMin, 0, 240)),
     solDropPct: n(c.solDropPct, d.solDropPct, 0, 20),
     avoidBadHours: c.avoidBadHours !== false,
+    learn: c.learn !== false,
     filters: {
       minLiqUsd: n(f.minLiqUsd, d.filters.minLiqUsd, 0, 1e8),
       minMcUsd: n(f.minMcUsd, d.filters.minMcUsd, 0, 1e10),
@@ -134,6 +136,7 @@ export function filterPair(pair, cfg, { now = Date.now(), held = {}, recent = {}
   const addr = pair?.baseToken?.address;
   if (pair?.chainId !== 'solana' || !addr) return [note('no es de Solana')];
   if (held[addr]) return [note('ya la tiene abierta')];
+  if (recent[addr] > now) return [note('ya le hizo perder con un stop: no la vuelve a tocar en {h} h', { h: Math.ceil((recent[addr] - now) / 3600e3) })];
   if (recent[addr] && now - recent[addr] < cfg.cooldownMin * 60e3) return [note('la tocó hace poco (espera {m} min)', { m: cfg.cooldownMin })];
   const liq = num(pair.liquidity?.usd) || 0, mc = num(pair.marketCap ?? pair.fdv) || 0;
   const ageMin = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60e3 : null;
@@ -412,7 +415,9 @@ export function indicatorAgent(ind) {
     const n = note('RSI {v}', { v: Math.round(r) });
     if (r >= 90 && ext != null && ext > 15) { bearW.push([0.2, note('RSI {v} y lejos de su media: subida agotándose', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
     else if (r <= 25) { bearW.push([0.25, note('RSI {v}: cae sin freno (no cojas el cuchillo)', { v: Math.round(r) })]); checks.push({ ok: false, n }); }
-    else if (r >= 55) { bullW.push([0.1, note('RSI {v}: tiene fuerza', { v: Math.round(r) })]); checks.push({ ok: true, n }); }
+    else if (r >= 55 && r < 85) { bullW.push([0.1, note('RSI {v}: tiene fuerza', { v: Math.round(r) })]); checks.push({ ok: true, n }); }
+    // RSI 85+ cerca de la media: fuerza, pero ya sin margen para sumar (ni resta ni suma).
+    else if (r >= 85) checks.push({ ok: null, n: note('RSI {v}: mucha fuerza, poco margen', { v: Math.round(r) }) });
     else checks.push({ ok: null, n });
   }
   // La mejor entrada en tendencia: vuelve a tocar su media sin romperla.
@@ -479,7 +484,7 @@ export function featuresOf({ pair, smarts, trends, safety, ind, struct, debate, 
 const FEATURE_TXT = {
   liqMc: 'liquidez / market cap', turn: 'volumen 24 h / liquidez', r5: 'compras en 5 min', r1: 'compras en 1 h', avg: 'tamaño medio de orden',
   accel: 'aceleración del volumen', h1: 'subida en 1 h', m5: 'subida en 5 min', ageH: 'edad', mc: 'market cap',
-  smarts: 'nota de Dinero inteligente', trends: 'nota de Tendencias', safety: 'nota de Seguridad', ind: 'nota de Indicadores', struct: 'nota de Estructura', debate: 'nota del Debate', score: 'nota final',
+  smarts: 'nota de Dinero inteligente', trends: 'nota de Tendencias', safety: 'nota de Seguridad', ind: 'nota de Indicadores', struct: 'nota de Estructura', debate: 'nota del Debate', scout: 'nota del Buscador', bias: 'nota del Sesgo del mercado', score: 'nota final',
 };
 // ¿Qué separa tus operaciones ganadoras de las perdedoras? Para cada dato, compara la mitad alta con la baja.
 export function learnFromTrades(closed, { min = 12 } = {}) {
@@ -502,6 +507,73 @@ export function learnFromTrades(closed, { min = 12 } = {}) {
   }
   out.sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
   return { n: rows.length, min, findings: out.slice(0, 5) };
+}
+
+// ---------- Aprendizaje: el bot se corrige con sus propios aciertos y errores ----------
+// Prudente a propósito: con pocas operaciones casi no cambia nada (confianza = n / (n + 60)), cada señal
+// mueve la nota como mucho ±0,04 y todo junto entre −0,2 y +0,15. Se puede apagar en cualquier momento.
+export const LEARN_MIN = 12;
+const LEARN_K = 60;
+const SRC_TXT = { hot5: 'las más activas en 5 min', hot1: 'las más activas en 1 h', new: 'las recién creadas', cto: 'las que tomó la comunidad', profile: 'las que tienen perfil', boost: 'las que pagan promoción' };
+export function learnModel(closed, { min = LEARN_MIN } = {}) {
+  const all = (closed || []).filter((c) => c && Number.isFinite(c.pnlPct));
+  // Memoria de errores: creadores que ya le hicieron perder con un stop (sirve desde la primera vez).
+  const badCreators = {};
+  for (const c of all) if (c.creator && c.pnlPct < 0 && (c.exit === 'stop' || c.exit === 'halt')) badCreators[c.creator] = (badCreators[c.creator] || 0) + 1;
+  const rows = all.filter((c) => c.feat || c.brains);
+  const n = rows.length, trust = n / (n + LEARN_K);
+  const out = { n, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators };
+  if (n < min) return out;
+  const val = (c, k) => { const v = c.brains?.[k] ?? c.feat?.[k]; return Number.isFinite(v) ? v : null; };
+  const mean = (g) => g.reduce((a, c) => a + c.pnlPct, 0) / g.length;
+  // 1) Señales: para cada cerebro y cada dato, ¿la mitad alta ganó más que la baja?
+  for (const k of Object.keys(FEATURE_TXT)) {
+    if (k === 'score') continue;
+    const xs = rows.filter((c) => val(c, k) != null).sort((a, b) => val(a, k) - val(b, k));
+    if (xs.length < min || val(xs[0], k) === val(xs.at(-1), k)) continue;
+    const half = Math.floor(xs.length / 2), lo = xs.slice(0, half), hi = xs.slice(half);
+    const gap = mean(hi) - mean(lo);
+    if (Math.abs(gap) < 3) continue;   // menos de 3 puntos de diferencia: ruido
+    const w = clamp(gap / 200, -0.04, 0.04) * (xs.length / (xs.length + LEARN_K));
+    out.signals.push({ key: k, label: FEATURE_TXT[k], med: (val(lo.at(-1), k) + val(hi[0], k)) / 2, gap, w, n: xs.length });
+  }
+  out.signals.sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
+  out.signals = out.signals.slice(0, 6);
+  // 2) El listón: si sus compras con la nota más justa pierden, lo sube; si ganan de sobra, lo baja un poco.
+  const sc = rows.filter((c) => Number.isFinite(c.feat?.score ?? c.score)).sort((a, b) => (a.feat?.score ?? a.score) - (b.feat?.score ?? b.score));
+  if (sc.length >= min) {
+    const low = sc.slice(0, Math.ceil(sc.length / 3)), m = mean(low);
+    if (m < 0) { out.minAdj = clamp(-m / 100, 0, 0.08) * trust; out.minWhy = { kind: 'up', avg: m }; }
+    else if (m > 3 && mean(sc) > 0) { out.minAdj = -0.03 * trust; out.minWhy = { kind: 'down', avg: m }; }
+  }
+  // 3) De dónde salen: las fuentes que le hacen perder pesan menos.
+  const bySrc = {};
+  for (const c of rows) if (c.src) (bySrc[c.src] ||= []).push(c);
+  for (const [k, g] of Object.entries(bySrc)) {
+    if (g.length < 5) continue;
+    const m = mean(g);
+    if (Math.abs(m) < 2) continue;
+    out.src[k] = { n: g.length, avg: m, w: clamp(m / 150, -0.08, 0.05) * (g.length / (g.length + 20)), label: SRC_TXT[k] || k };
+  }
+  return out;
+}
+export function learnAdjust(model, { brains = {}, feat = {}, src = null, creator = null } = {}) {
+  const notes = [], parts = [];
+  let adj = 0;
+  if (!model) return { adj, minAdj: 0, notes, parts, trust: 0 };
+  for (const g of model.signals) {
+    const v = Number.isFinite(brains[g.key]) ? brains[g.key] : feat[g.key];
+    if (!Number.isFinite(v)) continue;
+    const d = (v > g.med ? 1 : -1) * g.w;
+    if (Math.abs(d) < 0.003) continue;
+    adj += d; parts.push({ key: g.key, d });
+    notes.push(note(d > 0 ? 'aprendido: con {f} así le ha ido mejor' : 'aprendido: con {f} así le ha ido peor', { f: g.label }));
+  }
+  const sg = src && model.src[src];
+  if (sg) { adj += sg.w; parts.push({ key: 'src', d: sg.w }); notes.push(note(sg.w > 0 ? 'aprendido: {f} le salen bien' : 'aprendido: {f} le salen mal', { f: sg.label })); }
+  if (creator && model.badCreators[creator]) { adj -= 0.12; parts.push({ key: 'creator', d: -0.12 }); notes.push(note('aprendido: este creador ya le hizo perder')); }
+  adj = clamp(adj, -0.2, 0.15);
+  return { adj: Math.round(adj * 1000) / 1000, minAdj: model.minAdj, notes, parts, trust: model.trust };
 }
 
 // ---------- Rendimiento: lo que de verdad dice si el bot gana ----------
@@ -600,12 +672,13 @@ export function councilScore({ smarts, trends, debate }) {
   for (const [k, a] of Object.entries({ smarts, trends, debate })) if (a && a.score != null) { s += a.score * WEIGHTS[k]; w += WEIGHTS[k]; }
   return w ? s / w : null;
 }
-export function decide({ smarts, trends, debate, router, bias }, cfg) {
-  const score = councilScore({ smarts, trends, debate });
+export function decide({ smarts, trends, debate, router, bias, learn }, cfg) {
+  const base = councilScore({ smarts, trends, debate });
+  const score = base == null ? null : clamp(base + (learn?.adj || 0), -1, 1);
   if (debate?.veto) return { action: 'skip', score: -1, reason: debate.veto };
   if (score == null) return { action: 'skip', score, reason: note('los agentes no tienen datos suficientes') };
   // El cerebro de sesgo sube o baja el listón según el día (nunca por debajo de 0,15).
-  const min = Math.max(0.15, cfg.minScore + (bias?.minAdj || 0));
+  const min = Math.max(0.15, cfg.minScore + (bias?.minAdj || 0) + (learn?.minAdj || 0));
   if (score < min) return { action: 'skip', score, reason: note('nota del consejo {s} (mínimo {m})', { s: score.toFixed(2), m: min.toFixed(2) }) };
   if (!router?.ok) return { action: 'skip', score, reason: router?.notes?.[0] || note('sin ruta') };
   return { action: 'buy', score, reason: note('nota del consejo {s}', { s: score.toFixed(2) }) };

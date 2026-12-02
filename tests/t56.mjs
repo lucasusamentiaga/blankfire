@@ -1,5 +1,5 @@
 // Rendimiento y «qué cerebros aciertan»: las cuentas que enseña la columna lateral del bot.
-import { perfStats, brainScorecard, PERF_RELIABLE } from '../Fogueo/lib/bot.js';
+import { perfStats, brainScorecard, PERF_RELIABLE, learnModel, learnAdjust, decide, LEARN_MIN, cleanConfig, filterPair, BOT_DEFAULTS } from '../Fogueo/lib/bot.js';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); };
 const near = (a, b, e = 1e-9) => Math.abs(a - b) < e;
 
@@ -29,4 +29,30 @@ ok(B.n === 20, 'solo cuenta las que tienen notas');
 ok(B.list[0].key === 'safety' && B.list[0].gap > 0, 'el que acierta sale primero y en positivo');
 ok(B.list.at(-1).key === 'trends' && B.list.at(-1).gap < 0, 'el que despista sale último y en negativo');
 ok(!B.list.some((b) => b.key === 'ind'), 'un cerebro que siempre da la misma nota no se compara');
+
+// --- Aprendizaje ---
+const few2 = learnModel(Array.from({ length: 5 }, (_, i) => mk(i)));
+ok(few2.n === 5 && few2.signals.length === 0 && few2.minAdj === 0, 'aprendizaje: con menos de 12 no cambia nada');
+const hist = Array.from({ length: 40 }, (_, i) => ({ ...mk(i), feat: { liqMc: i % 2 ? 0.3 : 0.05, score: i % 2 ? 0.6 : 0.32 }, src: i % 4 === 0 ? 'boost' : 'hot5', exit: i % 2 ? 'tp' : 'stop' }));
+hist.push({ pnlPct: -7, pnlSol: -0.007, exit: 'stop', creator: 'BADDEV' });
+const M = learnModel(hist);
+ok(M.n === 40 && near(M.trust, 40 / 100), 'confianza = n / (n + 60)');
+const sig = (k) => M.signals.find((x) => x.key === k);
+ok(sig('safety')?.w > 0 && sig('trends')?.w < 0 && sig('liqMc')?.w > 0, 'aprende: Seguridad alta y liquidez alta ganan; Tendencias alta pierde');
+ok(M.signals.every((x) => Math.abs(x.w) <= 0.04), 'ninguna señal pasa de ±0,04');
+ok(M.minAdj > 0 && M.minAdj <= 0.08 && M.minWhy.kind === 'up', 'sube el listón: sus compras con nota justa pierden');
+ok(M.src.boost?.w < 0, 'las promocionadas pesan menos (pierden)');
+ok(M.badCreators.BADDEV === 1, 'memoria: recuerda al creador que le hizo perder con un stop');
+const good = learnAdjust(M, { brains: { safety: 0.9, trends: -0.4 }, feat: { liqMc: 0.4 }, src: 'hot5' });
+const bad = learnAdjust(M, { brains: { safety: -0.5, trends: 0.7 }, feat: { liqMc: 0.01 }, src: 'boost', creator: 'BADDEV' });
+ok(good.adj > 0 && bad.adj < 0 && good.notes.length >= 3, 'parecida a sus ganadoras sube, parecida a sus perdedoras baja ' + good.adj + ' / ' + bad.adj);
+ok(bad.adj >= -0.2 && good.adj <= 0.15 && bad.notes.some((n) => /creador/.test(n.t)), 'topes −0,2 / +0,15 y avisa del creador');
+const cfg = cleanConfig({});
+ok(cfg.learn === true && cleanConfig({ learn: false }).learn === false, 'aprender viene encendido y se puede apagar');
+const base = { smarts: { score: 0.4 }, trends: { score: 0.4 }, debate: { score: 0.4 }, router: { ok: true } };
+ok(decide(base, cfg).action === 'buy' && decide({ ...base, learn: { adj: -0.2, minAdj: 0 } }, cfg).action === 'skip', 'decide: lo aprendido puede tumbar una compra justa');
+ok(decide({ ...base, learn: { adj: 0, minAdj: 0.15 } }, cfg).action === 'skip', 'decide: el listón aprendido se suma al mínimo');
+const pair = { chainId: 'solana', baseToken: { address: 'X' }, liquidity: { usd: 1e5 }, marketCap: 1e6, pairCreatedAt: Date.now() - 3600e3, volume: { h1: 1e5 }, txns: { h1: { buys: 100, sells: 50 } }, priceChange: { h1: 10 }, info: { socials: [{}] } };
+const why = filterPair(pair, cfg, { now: Date.now(), held: {}, recent: { X: Date.now() + 3 * 3600e3 } });
+ok(/stop/.test(why[0]?.t || ''), 'moneda castigada tras un stop: el filtro explica por qué no la toca');
 console.log(fails ? `${fails} fallos` : 'TODO OK'); process.exit(fails ? 1 : 0);
