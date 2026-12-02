@@ -12,7 +12,7 @@ import {
   cleanCopilot, copilotGate, signalsToday, COPILOT_DEFAULTS,
   safetyAgent, indicators, indicatorAgent, guardrails, checklist,
   costSettings, paceTimes, applyPace,
-  structureAgent, featuresOf, learnModel, learnAdjust, learnedExitCfg, trainConfig,
+  structureAgent, featuresOf, learnModel, learnAdjust, learnedExitCfg, trainConfig, GUARD_DROP, SHADOW_MAX,
 } from './lib/bot.js';
 import { creatorHistory } from './lib/creator.js';
 import { comparePaces } from './lib/backtest.js';
@@ -1564,7 +1564,7 @@ function botOpen(s, pair, quote, router, verdict, agents, sol, settings, now) {
   s.positions[key] = {
     key, addr: pair.baseToken.address, symbol: pair.baseToken.symbol, name: pair.baseToken.name, icon: pair.info?.imageUrl || null,
     qty: sim.qty, entryPrice: sim.fillPrice, peak: sim.fillPrice, lastPrice: quote.priceUsd, costSol: sim.totalDebit, valueSol: sim.totalDebit,
-    openedAt: now, score: verdict.score, slipPct: router.slipPct, impactPct: sim.impactPct, route: router.route, feat: agents.feat || null, brains: agents.brains || null, src: agents.src || null, creator: agents.creator || null, learnAdj: agents.learn?.adj ?? null,
+    openedAt: now, score: verdict.score, slipPct: router.slipPct, impactPct: sim.impactPct, route: router.route, entryLiq: quote.liquidityUsd || null, feat: agents.feat || null, brains: agents.brains || null, src: agents.src || null, creator: agents.creator || null, learnAdj: agents.learn?.adj ?? null,
     stopPrice: sim.fillPrice * (1 - s.config.stopPct / 100), url: `https://trade.padre.gg/trade/solana/${pair.baseToken.address}`,
   };
   // Lo que valdría venderla ya: así la posición enseña desde el primer segundo lo que se han llevado las comisiones.
@@ -1617,7 +1617,7 @@ async function botScan(s, settings, sol, now, store = {}) {
   // Cerebro de sesgo: el ánimo del día (SOL, cuántas suben, cómo le va al bot). Uno por búsqueda, vale para todas.
   const bias = biasAgent({ solH1: Number.isFinite(solH1) ? solH1 : null, solH24: Number.isFinite(solH24) ? solH24 : null, pairs, closed: s.closed });
   const past = store.pastClosed || [];
-  const stopNote = guardrails(s, { now, solH1: Number.isFinite(solH1) ? solH1 : null, tzOffsetMin: new Date(now).getTimezoneOffset(), pastClosed: past });
+  const stopNote = guardrails(s, { now, solH1: Number.isFinite(solH1) ? solH1 : null, tzOffsetMin: new Date(now).getTimezoneOffset(), pastClosed: past.filter((c) => !c.shadow) });
   if (stopNote) {
     if (!s.lastGuard || s.lastGuard.t !== stopNote.t || now - s.lastGuardAt > 30 * 60e3) { pushLog(s, { kind: 'info', reason: stopNote }, now); s.lastGuardAt = now; }
     s.lastGuard = stopNote;
@@ -1646,7 +1646,7 @@ async function botScan(s, settings, sol, now, store = {}) {
   const pruned = Object.entries(s.skipSeen).sort((a, b) => b[1] - a[1]).slice(0, 300);
   s.skipSeen = Object.fromEntries(pruned);
   keep.sort((a, b) => b.pre - a.pre);
-  let slots = s.config.maxOpen - Object.keys(s.positions).length;
+  let slots = s.observe ? 0 : s.config.maxOpen - Object.keys(s.positions).length;   // el observador nunca compra
   // Solo las cuatro mejores pasan al debate (cada una cuesta peticiones del escudo y de RugCheck).
   // Las cuatro se investigan a la vez; luego se decide en orden, de la mejor a la peor.
   const top = keep.slice(0, 4);
@@ -1658,7 +1658,7 @@ async function botScan(s, settings, sol, now, store = {}) {
   ])));
   const jupNow = await jupNowP;
   // Lo aprendido de todas sus operaciones (esta sesión y las anteriores): una vez por búsqueda.
-  const model = s.config.learn !== false ? learnModel([...past, ...s.closed]) : null;
+  const model = s.config.learn !== false ? learnModel([...past, ...s.closed, ...(s.shadowClosed || [])]) : null;
   s.learnN = model?.n ?? null;
   s.learnExit = model && Object.keys(model.exit).length ? model.exit : null;
   // Embudo de esta búsqueda, para el mapa de cerebros de la pantalla del bot.
@@ -1706,8 +1706,47 @@ async function botScan(s, settings, sol, now, store = {}) {
       s.skipSeen[addr] = now;
       pushLog(s, { kind: 'skip', stage: 'council', symbol: pair.baseToken.symbol, addr, score: verdict.score, agents, reason: slots > 0 ? verdict.reason : { t: 'sin hueco: ya tiene {n} abiertas', v: { n: s.config.maxOpen } } }, now);
     }
+    // Cerebro Sombra: lo que no compra, lo sigue sin dinero para saber si descartarlo fue acierto o error.
+    if (!s.positions['solana:' + addr]) shadowOpen(s, { pair, quote, agents, verdict, vetoed: !!(debate.veto || safety.veto), sol, settings, now });
   }
   if (!keep.length) { s.lastScan = { at: now, seen: pairs.length, pass: 0, debated: 0, bought: 0 }; pushLog(s, { kind: 'info', reason: { t: 'ninguna de las {n} monedas pasó los filtros', v: { n: pairs.length } } }, now); }
+}
+
+// ---------- Cerebro Sombra ----------
+function shadowOpen(s, { pair, quote, agents, verdict, vetoed, sol, settings, now }) {
+  s.shadow ||= {};
+  const addr = pair.baseToken.address;
+  if (s.shadow[addr] || Object.keys(s.shadow).length >= SHADOW_MAX || !(quote?.priceUsd > 0)) return;
+  // Misma entrada que habría hecho (tamaño normal de la sesión), sin tocar el saldo.
+  const size = s.config.budgetSol * s.config.sizePct / 100;
+  const sim = simulateBuy({ solIn: size, quote, solUsd: sol, settings });
+  if (!sim.ok || !(sim.qty > 0)) return;
+  s.shadow[addr] = {
+    addr, symbol: pair.baseToken.symbol, openedAt: now, entryPrice: sim.fillPrice, peak: sim.fillPrice, qty: sim.qty, costSol: sim.totalDebit,
+    quote: { ...quote, icon: null }, vetoed, score: verdict.score, reason: verdict.reason,
+    feat: agents.feat || null, brains: agents.brains || null, src: agents.src || null, creator: agents.creator || null,
+  };
+}
+async function shadowTick(s, sol, settings, now) {
+  const list = Object.values(s.shadow || {});
+  if (!list.length) return;
+  const px = await jupPrices(list.map((p) => p.addr)).catch(() => ({}));
+  const cfg = learnedExitCfg(s.config, s.learnExit);
+  s.shadowClosed ||= [];
+  for (const p of list) {
+    const price = px[p.addr];
+    // Sin precio 15 min: se olvida (no se puede saber cómo habría acabado).
+    if (!(price > 0)) { if (now - (p.priceAt || p.openedAt) > 15 * 60e3) delete s.shadow[p.addr]; continue; }
+    p.priceAt = now; p.peak = Math.max(p.peak, price);
+    const ex = exitReason(p, price, cfg, now);
+    if (!ex) continue;
+    const sell = simulateSell({ qty: p.qty, quote: { ...p.quote, priceUsd: price, at: now }, solUsd: sol, settings: { ...settings, sellSlippagePct: 99 } });
+    const net = Number.isFinite(sell?.netSol) ? Math.max(0, sell.netSol) : 0;
+    s.shadowClosed.push({ shadow: true, vetoed: p.vetoed, symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, exit: ex.id, pnlPct: (net / p.costSol - 1) * 100, pnlSol: net - p.costSol,
+      score: p.score, feat: p.feat, brains: p.brains, src: p.src, creator: p.creator, peakPct: (p.peak / p.entryPrice - 1) * 100 });
+    delete s.shadow[p.addr];
+  }
+  if (s.shadowClosed.length > 300) s.shadowClosed.splice(0, s.shadowClosed.length - 300);
 }
 
 function botRecap(s, now, final = false) {
@@ -1756,6 +1795,9 @@ async function botTick({ forceScan = false } = {}) {
         p.peak = Math.max(p.peak || p.entryPrice, quote.priceUsd);
         const sim = simulateSell({ qty: p.qty, quote, solUsd: sol, settings: { ...settings, sellSlippagePct: 99 } });
         if (Number.isFinite(sim.netSol)) p.valueSol = Math.max(0, sim.netSol);
+        // Guardián: si la liquidez se desploma desde que entró (alguien la está sacando), fuera sin esperar al stop.
+        const liqNow = q[k]?.liquidityUsd;
+        if (p.entryLiq > 0 && liqNow > 0 && liqNow < p.entryLiq * (1 - GUARD_DROP / 100)) { botClose(s, k, quote, sol, settings, 'guard', now); continue; }
         const ex = exitReason(p, quote.priceUsd, learnedExitCfg(s.config, s.learnExit), now);
         if (ex) botClose(s, k, quote, sol, settings, ex.id, now);
       }
@@ -1772,6 +1814,8 @@ async function botTick({ forceScan = false } = {}) {
         return;
       }
     }
+    // 1b) Sombra: sigue en secreto las monedas que descartó, con las mismas salidas, para saber si acertó.
+    await shadowTick(s, sol, settings, now);
     // 2) Resumen cada 12 horas.
     if (now - s.lastRecapAt >= RECAP_MS) botRecap(s, now);
     // 3) Buscar entradas según el ritmo (cada 20 s – 2 min), si queda hueco y saldo. Antes, lo último de las wallets que sigues (si hay clave de Helius).
@@ -1912,10 +1956,11 @@ Object.assign(handlers, {
       if (store.session) {
         store.past = [{ id: store.session.id, startedAt: store.session.startedAt, endedAt: store.session.endedAt || Date.now(), budgetSol: store.session.config.budgetSol, balance: store.session.balance, trades: store.session.closed.length, status: store.session.status, training: store.session.config.training || undefined }, ...(store.past || [])].slice(0, 20);
         // Operaciones de sesiones anteriores (solo lo necesario) para aprender las horas malas.
-        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol, pnlPct: c.pnlPct, feat: c.feat || null, exit: c.exit || null, feesSol: c.feesSol ?? null, brains: c.brains || null, src: c.src || null, creator: c.creator || null, score: c.score ?? null, peakPct: c.peakPct ?? null, train: c.train || undefined }))].slice(-1500);
+        store.pastClosed = [...(store.pastClosed || []), ...store.session.closed.map((c) => ({ openedAt: c.openedAt, closedAt: c.closedAt, pnlSol: c.pnlSol, pnlPct: c.pnlPct, feat: c.feat || null, exit: c.exit || null, feesSol: c.feesSol ?? null, brains: c.brains || null, src: c.src || null, creator: c.creator || null, score: c.score ?? null, peakPct: c.peakPct ?? null, train: c.train || undefined })), ...(store.session.shadowClosed || []).map((c) => ({ ...c, symbol: undefined, addr: undefined }))].slice(-1500);
       }
       store.config = cleanConfig({ ...store.config, ...(config || {}), filters: { ...store.config?.filters, ...(config?.filters || {}) } });
       if (config?.usePace) store.config = cleanConfig(applyPace(store.config, config.pace));
+      obsFlush(store, true);   // lo que vio el observador pasa al historial y se apaga mientras operas
       // Entrenar: misma configuración tuya, con los valores de entrenamiento solo para esta sesión.
       store.session = freshSession(train ? trainConfig(store.config) : store.config);
       pushLog(store.session, { kind: 'start', reason: train
@@ -1993,6 +2038,50 @@ chrome.alarms.onAlarm.addListener((a) => {
   botTicking = true;
   botTick().catch(() => {}).finally(() => { botTicking = false; });
 });
+// ---------- Aprender en segundo plano (solo app de escritorio) ----------
+// Sin sesión en marcha, un observador busca como el bot cada 90 s pero NUNCA compra: todo lo que estudia lo
+// sigue el cerebro Sombra sin dinero, y lo que acaba pasa al historial para aprender. Así llega entrenado.
+const OBS_ALARM = 'blankfire-observe', OBS_SCAN_MS = 90e3;
+function obsFlush(store, end = false) {
+  const o = store.observer;
+  if (!o) return;
+  if (o.shadowClosed?.length) {
+    store.pastClosed = [...(store.pastClosed || []), ...o.shadowClosed.map((c) => ({ ...c, symbol: undefined, addr: undefined, observed: true }))].slice(-1500);
+    store.observedN = (store.observedN || 0) + o.shadowClosed.length;
+    o.shadowClosed = [];
+  }
+  if (end) delete store.observer;
+}
+async function observeTick() {
+  const st = await load();
+  return botRun(async (store) => {
+    const live = store.session && ['running', 'paused'].includes(store.session.status);
+    if (live || store.config?.autoLearn === false) { obsFlush(store, true); return; }
+    const now = Date.now();
+    const cfg = cleanConfig(store.config || {});
+    if (!store.observer) store.observer = { ...freshSession(cfg, now), observe: true };
+    const o = store.observer;
+    o.config = cfg;   // sigue tus ajustes actuales (salidas incluidas)
+    const sol = await solUsd().catch(() => null);
+    if (!sol) return;
+    const settings = costSettings(st.settings, cfg);
+    await shadowTick(o, sol, settings, now);
+    if (now - (o.lastScanAt || 0) >= OBS_SCAN_MS) await botScan(o, settings, sol, now, store);
+    o.log = o.log.slice(-30);   // nadie lo lee: solo lo justo
+    obsFlush(store);
+  });
+}
+let obsTicking = false;
+if (globalThis.BLANKFIRE_TEST) globalThis.__bfObserve = observeTick;
+if (DESKTOP) {
+  ensureAlarm(OBS_ALARM, 0.5);
+  chrome.alarms.onAlarm.addListener((a) => {
+    if (a.name !== OBS_ALARM || obsTicking || botTicking) return;
+    obsTicking = true;
+    observeTick().catch(() => {}).finally(() => { obsTicking = false; });
+  });
+}
+
 // Si el navegador se reinició con una sesión en marcha, la alarma sigue; si se perdió, se recrea.
 chrome.storage.local.get(BOT_KEY).then((g) => { if (['running', 'paused'].includes(g[BOT_KEY]?.session?.status)) ensureAlarm(BOT_ALARM, botWatchMin(g[BOT_KEY].session.config)); }).catch(() => {});
 

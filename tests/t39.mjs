@@ -58,7 +58,7 @@ await pg.evaluate(() => new Promise((res) => chrome.runtime.sendMessage({ type: 
 await pg.reload(); await pg.waitForTimeout(900);
 const store = () => sw.evaluate(() => chrome.storage.local.get('blankfireBot').then((g) => g.blankfireBot));
 
-ok(/Pon a prueba el bot/.test(await pg.innerText('body')) && (await pg.locator('.flow li').count()) === 13 && (await pg.locator('.care li').count()) >= 5, 'sin sesión explica los 13 pasos (restricciones, filtros, 10 cerebros, ejecutor) y de qué tener cuidado');
+ok(/Pon a prueba el bot/.test(await pg.innerText('body')) && (await pg.locator('.flow li').count()) === 15 && (await pg.locator('.care li').count()) >= 5, 'sin sesión explica los 15 pasos (restricciones, filtros, 12 cerebros, ejecutor) y de qué tener cuidado');
 await pg.screenshot({ path: TDIR + 't39-intro-es.png', fullPage: true });
 
 // Recorrido guiado: se abre con el botón, avanza con flechas/botones, apunta a algo visible y se cierra con Esc.

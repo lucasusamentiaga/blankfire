@@ -784,3 +784,17 @@ a.sym:hover { color: var(--fx-brand-hi); }
 .tv-train div:last-child b { color: var(--fx-info); }
 .tv-train small { font-size: 11.5px; color: var(--fx-ink-3); }
 .tb-ring b small { font-size: 9px; color: var(--fx-ink-3); }
+
+/* ---------- Lo que descartó (Sombra) ---------- */
+.shadowb > p { margin: 0 0 12px; }
+.sh { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; font-size: 12.5px; }
+.sh li { display: grid; grid-template-columns: 96px 1fr 56px; grid-template-rows: auto auto; align-items: center; column-gap: 10px; color: var(--fx-ink-2); }
+.sh li b { text-align: right; font-weight: 600; }
+.sh li small { grid-column: 2 / 4; font-size: 11.5px; color: var(--fx-ink-3); }
+.sh-bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--fx-raise-2); }
+.sh-bar .w { background: var(--fx-up); } .sh-bar .l { background: var(--fx-down); opacity: 0.75; }
+.lr-bg { margin-top: 12px; padding: 10px 12px; border-radius: var(--fx-r-sm); background: var(--fx-raise); display: grid; gap: 4px; }
+.lr-bg .lr-h b { font-size: 13px; font-weight: 600; color: var(--fx-ink); }
+.lr-bg.on .lr-h b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--fx-up); vertical-align: 1px; animation: pulse 2s var(--fx-ease) infinite; }
+.lr-bg p { margin: 0; font-size: 12.5px; color: var(--fx-ink-3); text-wrap: pretty; }
+@media (prefers-reduced-motion: reduce) { .lr-bg.on .lr-h b::before { animation: none; } }

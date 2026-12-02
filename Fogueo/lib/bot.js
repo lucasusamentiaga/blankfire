@@ -32,6 +32,7 @@ export const BOT_DEFAULTS = {
   solDropPct: 3,         // si SOL cae un 3 % en una hora, no compra (0 = no mirar)
   avoidBadHours: true,   // no compra en las horas en que el propio bot pierde de forma clara
   learn: true,          // aprende de sus operaciones: ajusta la nota, el listón y la memoria de errores
+  autoLearn: true,      // en la app de escritorio, sin sesión: sigue monedas sin dinero para llegar entrenado
   filters: {
     minLiqUsd: 15000,
     minMcUsd: 25000,
@@ -94,6 +95,7 @@ export function cleanConfig(c = {}) {
     avoidBadHours: c.avoidBadHours !== false,
     learn: c.learn !== false,
     training: c.training === true,
+    autoLearn: c.autoLearn !== false,
     filters: {
       minLiqUsd: n(f.minLiqUsd, d.filters.minLiqUsd, 0, 1e8),
       minMcUsd: n(f.minMcUsd, d.filters.minMcUsd, 0, 1e10),
@@ -529,7 +531,7 @@ export function learnModel(closed, { min = LEARN_MIN } = {}) {
   const all = (closed || []).filter((c) => c && Number.isFinite(c.pnlPct));
   // Memoria de errores: creadores que ya le hicieron perder con un stop (sirve desde la primera vez).
   const badCreators = {};
-  for (const c of all) if (c.creator && c.pnlPct < 0 && (c.exit === 'stop' || c.exit === 'halt')) badCreators[c.creator] = (badCreators[c.creator] || 0) + 1;
+  for (const c of all) if (!c.shadow && c.creator && c.pnlPct < 0 && (c.exit === 'stop' || c.exit === 'halt')) badCreators[c.creator] = (badCreators[c.creator] || 0) + 1;
   const rows = all.filter((c) => c.feat || c.brains);
   const n = rows.length, trust = n / (n + LEARN_K);
   const out = { n, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators, exit: {} };
@@ -607,6 +609,17 @@ export function learnAdjust(model, { brains = {}, feat = {}, src = null, creator
 // Esperanza por operación (ya con comisiones), aciertos, ganancia y pérdida medias, factor de beneficio y
 // el desglose por motivo de salida. «fiable» marca a partir de cuántas operaciones deja de ser casualidad.
 export const PERF_RELIABLE = 100;
+// Guardián: con una moneda abierta, si su liquidez cae este % desde que entró, vende sin esperar al stop.
+export const GUARD_DROP = 40;
+// Sombra: cuántos descartes sigue a la vez y cuánto tiempo como mucho.
+export const SHADOW_MAX = 12;
+
+// ---------- Sombra: ¿acertó al descartar? ----------
+export function shadowStats(closed) {
+  const rows = (closed || []).filter((c) => c?.shadow && Number.isFinite(c.pnlPct));
+  const part = (g) => (g.length ? { n: g.length, win: g.filter((c) => c.pnlPct > 0).length / g.length, avg: g.reduce((a, c) => a + c.pnlPct, 0) / g.length } : { n: 0, win: 0, avg: 0 });
+  return { all: part(rows), vetoed: part(rows.filter((c) => c.vetoed)), scored: part(rows.filter((c) => !c.vetoed)) };
+}
 export function perfStats(closed) {
   const rows = (closed || []).filter((c) => Number.isFinite(c?.pnlPct) && Number.isFinite(c?.pnlSol));
   const n = rows.length;
@@ -804,6 +817,7 @@ export function exitReason(pos, price, cfg, now = Date.now()) {
 export const EXIT_TEXT = {
   stop: 'stop duro ({v})', tp: 'objetivo cumplido ({v})', trail: 'el precio se dio la vuelta desde el máximo ({v})',
   time: 'no se movió en {m} min ({v})', halt: 'sesión parada ({v})', manual: 'cerrada a mano ({v})',
+  guard: 'el guardián vio desplomarse la liquidez: sale antes de que la vacíen ({v})',
 };
 
 // Valor de la sesión: saldo libre + lo que darían las abiertas si se vendieran ahora (valueSol[k], en SOL).

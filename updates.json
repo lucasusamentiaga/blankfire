@@ -3,6 +3,21 @@
     "ai": false
   },
   "releases": {
+    "1.34.0": {
+      "date": "2026-12-02",
+      "es": [
+        "Nuevo cerebro Sombra: sigue sin dinero las monedas que descarta, con las mismas salidas, para saber si acertó al descartarlas y aprender también de ellas (el doble de datos sin arriesgar nada)",
+        "Nuevo bloque «Lo que descartó»: si las vetadas se hunden, los vetos aciertan; si las descartadas por nota suben, era demasiado exigente",
+        "Nuevo cerebro Guardián: con una moneda abierta vigila su liquidez y, si cae un 40 % desde que entró (la están vaciando), vende sin esperar al stop",
+        "App de escritorio: aprende en segundo plano. Sin sesión en marcha, sigue monedas sin dinero cada 90 s y nunca compra; así el bot llega entrenado sin que pulses nada. Se puede apagar"
+      ],
+      "en": [
+        "New Shadow brain: follows the coins it skips with no money, using the same exits, to know whether skipping them was right and learn from them too (twice the data at no risk)",
+        "New «What it skipped» block: if vetoed coins sink, vetoes are right; if coins skipped on score rise, it was too strict",
+        "New Guardian brain: while a coin is open it watches its liquidity and, if it falls 40 % since entry (it's being drained), sells without waiting for the stop",
+        "Desktop app: learns in the background. With no session running it follows coins with no money every 90 s and never buys, so the bot arrives trained without you pressing anything. Can be switched off"
+      ]
+    },
     "1.33.0": {
       "date": "2026-12-02",
       "es": [

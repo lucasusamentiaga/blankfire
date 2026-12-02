@@ -3,7 +3,7 @@ import { tr, setLang, getLang, locale } from '../lib/i18n.js';
 import { pagesNav } from '../lib/pages-nav.js';
 import { fmtSol, fmtPct, fmtCompact, fmtDuration, fmtPrice, roundTripPct, DEFAULT_SETTINGS } from '../lib/core.js';
 import { startTour, tourSeen, tourOpen } from './tour.js';
-import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades, perfStats, brainScorecard, PERF_RELIABLE, learnModel, LEARN_MIN } from '../lib/bot.js';
+import { BOT_KEY, BOT_DEFAULTS, STOP_MIN, STOP_MAX, EXIT_TEXT, copilotGate, cleanCopilot, COPILOT_UNLOCK, PACES, costSettings, paceTimes, learnFromTrades, perfStats, brainScorecard, PERF_RELIABLE, learnModel, LEARN_MIN, shadowStats } from '../lib/bot.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,8 +27,10 @@ const AGENTS = {
   scout: { name: 'Buscador', what: 'De dónde salió la moneda (actividad real o anuncio) y en qué puesto quedó tras los filtros' },
   bias: { name: 'Sesgo del mercado', what: 'El ánimo del día: SOL, cuántas monedas suben y cómo le va al bot. Sube o baja el tamaño y el listón' },
   size: { name: 'Tamaño', what: 'Cuánto comprar: saldo, convicción, urgencia, ánimo del mercado y liquidez' },
+  guard: { name: 'Guardián', what: 'Con una moneda abierta vigila su liquidez: si cae un 40 % desde que entró (la están vaciando), vende sin esperar al stop' },
+  shadow: { name: 'Sombra', what: 'Sigue sin dinero las monedas que descarta, con las mismas salidas, para saber si acertó y aprender también de ellas' },
 };
-const AGENT_ORDER = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'debate', 'size', 'router'];
+const AGENT_ORDER = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'debate', 'size', 'router', 'guard', 'shadow'];
 const COUNCIL = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias', 'size'];   // cerebros separados (el debate y la orden los juntan)
 
 // Números marcados por lib/bot.js («%+:12.5», «%:3», «$:15000») → texto en el idioma actual.
@@ -105,7 +107,7 @@ function trainStrip(s) {
   if (!s.config.training) return '';
   const mins = Math.max(1, ((s.endedAt || Date.now()) - s.startedAt) / 60e3);
   const n = s.closed.length, perH = (n / mins) * 60;
-  const all = [...(store.pastClosed || []), ...s.closed];
+  const all = [...(store.pastClosed || []), ...s.closed, ...(s.shadowClosed || [])];
   const M = learnModel(all);
   const goal = PERF_RELIABLE, done = Math.min(1, M.n / goal);
   return `<div class="trainbox" data-tour="trainbox">
@@ -542,9 +544,9 @@ const fmtFeat = (k, v) => {
   return v.toFixed(2);
 };
 // ---------- Cómo le va de verdad (todas tus sesiones) ----------
-const EXIT_SHORT = { tp: 'Objetivo', trail: 'Sigue al precio', stop: 'Stop', time: 'Sin movimiento', halt: 'Freno', manual: 'A mano', other: 'Otras' };
+const EXIT_SHORT = { guard: 'Guardián', tp: 'Objetivo', trail: 'Sigue al precio', stop: 'Stop', time: 'Sin movimiento', halt: 'Freno', manual: 'A mano', other: 'Otras' };
 function perfBlock() {
-  const every = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const every = [...(store.pastClosed || []), ...(store.session?.closed || [])].filter((c) => !c.shadow);
   const all = every.filter((c) => !c.train), nTrain = every.length - all.length;   // el entrenamiento compra peor a propósito: aquí no cuenta
   const P = perfStats(all);
   if (!P.n) return `<section class="side-s perf" data-tour="perf"><h3>${tr('Cómo le va de verdad')}</h3><p class="empty sm">${tr(nTrain ? 'Aquí solo cuentan las sesiones normales: el entrenamiento compra peor a propósito para aprender.' : 'Cuando cierre su primera operación verás aquí si gana de verdad, ya con comisiones.')}</p></section>`;
@@ -572,9 +574,29 @@ function perfBlock() {
   </section>`;
 }
 
+// ---------- Sombra: ¿acertó al descartar? ----------
+function shadowBlock() {
+  const s = store.session;
+  const all = [...(store.pastClosed || []), ...(s?.shadowClosed || [])];
+  const S = shadowStats(all);
+  const open = Object.keys(s?.shadow || {}).length;
+  if (!S.all.n && !open) return '';
+  const row = (label, g, good) => g.n ? `<li><span>${tr(label)}</span><span class="sh-bar"><i class="w" style="flex:${g.win}"></i><i class="l" style="flex:${1 - g.win}"></i></span><b class="num ${tone(g.avg)}">${fmtPct(g.avg, 1, { sign: true })}</b><small>${good}</small></li>` : '';
+  let verdict = '';
+  if (S.vetoed.n >= 5 && S.vetoed.avg < 0) verdict = tr('Los vetos aciertan: lo que vetó habría perdido de media {p}.', { p: fmtPct(S.vetoed.avg, 1, { sign: true }) });
+  if (S.scored.n >= 10 && S.scored.avg > 2) verdict += ' ' + tr('Ojo: lo que descartó por nota habría ganado {p} de media; puede que sea demasiado exigente (lo aprendido ya lo está corrigiendo).', { p: fmtPct(S.scored.avg, 1, { sign: true }) });
+  else if (S.scored.n >= 10 && S.scored.avg <= 0) verdict += ' ' + tr('Y lo que descartó por nota habría perdido: el listón está bien puesto.');
+  return `<section class="side-s shadowb" data-tour="shadow">
+    <h3>${tr('Lo que descartó')}</h3>
+    <p class="muted sm2">${tr('El cerebro Sombra sigue sin dinero las monedas que no compra, con las mismas salidas, y aprende también de ellas.')}${open ? ' ' + tr('Ahora sigue {n}.', { n: open }) : ''}</p>
+    ${S.all.n ? `<ul class="sh">${row('Vetadas', S.vetoed, tr('{n} vetadas', { n: S.vetoed.n }))}${row('Por nota baja', S.scored, tr('{n} descartadas', { n: S.scored.n }))}</ul>` : ''}
+    ${verdict ? `<p class="lr-min">${verdict.trim()}</p>` : ''}
+  </section>`;
+}
+
 // ---------- Qué cerebros aciertan ----------
 function brainScoreBlock() {
-  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const all = [...(store.pastClosed || []), ...(store.session?.closed || []), ...(store.session?.shadowClosed || [])];
   const B = brainScorecard(all);
   if (!B.n) return '';
   const head = `<h3>${tr('Qué cerebros aciertan')}</h3>`;
@@ -589,16 +611,30 @@ function brainScoreBlock() {
   </section>`;
 }
 
+// Aprender en segundo plano (solo en la app de escritorio): sin sesión, sigue monedas sin dinero para llegar entrenado.
+function bgLearn() {
+  if (!DESKTOP) return '';
+  const on = store.config?.autoLearn !== false;
+  const live = store.session && ['running', 'paused'].includes(store.session.status);
+  const following = Object.keys(store.observer?.shadow || {}).length, learned = store.observedN || 0;
+  const txt = !on ? tr('Apagado: solo aprende mientras opera.')
+    : live ? tr('Se pausa mientras operas; vuelve al terminar la sesión.')
+    : following ? tr('Ahora sigue {n} monedas sin dinero, sin comprar nada.', { n: following }) : tr('Buscando monedas que seguir sin dinero…');
+  return `<div class="lr-bg${on && !live ? ' on' : ''}">
+    <div class="lr-h"><b>${tr('Aprender en segundo plano')}</b><button class="switch" role="switch" aria-checked="${on}" data-act="autoLearnToggle" aria-label="${esc(tr('Aprender en segundo plano'))}"><i></i></button></div>
+    <p>${txt}${learned ? ' ' + tr('Ya ha aprendido de {n} sin que operes.', { n: learned }) : ''}</p>
+  </div>`;
+}
 const pts = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2).replace('.', getLang() === 'en' ? '.' : ',')}`;
 function learnBlock() {
-  const all = [...(store.pastClosed || []), ...(store.session?.closed || [])];
+  const all = [...(store.pastClosed || []), ...(store.session?.closed || []), ...(store.session?.shadowClosed || [])];
   const on = (store.session && ['running', 'paused'].includes(store.session.status) ? store.session.config : store.config)?.learn !== false;
   const M = learnModel(all);
   const nBad = Object.keys(M.badCreators).length;
   const banned = Object.values(store.session?.seen || {}).filter((t) => t > Date.now()).length;
   const sw = `<button class="switch" role="switch" aria-checked="${on}" data-act="learnToggle"><i></i><span>${tr(on ? 'Aprende solo' : 'Aprendizaje apagado')}</span></button>`;
   const head = `<header class="lr-h"><h3>${tr('Lo que ha aprendido')}</h3>${sw}</header>`;
-  if (!all.length) return `<section class="side-s learn" data-tour="learn">${head}<p class="muted sm2">${tr('Cada operación que cierre le enseña algo. Con {m} empieza a corregirse solo: sube o baja la nota de las monedas parecidas a sus ganadoras o perdedoras.', { m: LEARN_MIN })}</p></section>`;
+  if (!all.length) return `<section class="side-s learn" data-tour="learn">${head}<p class="muted sm2">${tr('Cada operación que cierre le enseña algo. Con {m} empieza a corregirse solo: sube o baja la nota de las monedas parecidas a sus ganadoras o perdedoras.', { m: LEARN_MIN })}</p>${bgLearn()}</section>`;
   const trust = Math.round(M.trust * 100);
   const lines = [];
   for (const g of M.signals) lines.push(`<li><span class="lr-k">${esc(tr(g.label))}</span><span class="lr-v">${tr(g.gap > 0 ? 'más alto, sube la nota' : 'más alto, baja la nota')}</span><b class="num ${tone(g.w)}">±${pts(Math.abs(g.w)).slice(1)}</b></li>`);
@@ -612,6 +648,7 @@ function learnBlock() {
         ${M.minWhy ? `<p class="lr-min">${M.minWhy.kind === 'up' ? tr('Sube el listón {d}: sus compras con la nota más justa pierden de media {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) }) : tr('Baja el listón {d}: hasta sus compras con la nota más justa ganan {p}.', { d: pts(M.minAdj), p: fmtPct(M.minWhy.avg, 1, { sign: true }) })}</p>` : ''}`}
     ${nBad || banned ? `<ul class="lr-mem">${banned ? `<li>${tr(banned === 1 ? '1 moneda castigada 6 h tras perder con un stop' : '{n} monedas castigadas 6 h tras perder con un stop', { n: banned })}</li>` : ''}${nBad ? `<li>${tr(nBad === 1 ? '1 creador que ya le hizo perder: resta a sus monedas' : '{n} creadores que ya le hicieron perder: resta a sus monedas', { n: nBad })}</li>` : ''}</ul>` : ''}
     ${on ? '' : `<p class="muted sm2">${tr('Apagado: decide solo con las reglas fijas. Lo aprendido se guarda igualmente.')}</p>`}
+    ${bgLearn()}
   </section>`;
 }
 
@@ -821,7 +858,7 @@ function render() {
     ${s ? ledger(s) : ''}
     <main class="grid">
       <div class="main-col">${s ? brainMap(s) + stream(s) : intro(cfg, store.past)}${s && !live ? intro(cfg, store.past) : ''}</div>
-      <aside class="side">${s ? positions(s) : ''}${perfBlock()}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${brainScoreBlock()}${learnBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
+      <aside class="side">${s ? positions(s) : ''}${perfBlock()}${moneyPath()}${copilotGate(store).ok ? copilotBlock() + realBlock() : ''}${s ? recaps(s) : ''}${brainScoreBlock()}${learnBlock()}${shadowBlock()}${phoneBlock()}${limits(cfg, live)}</aside>
     </main>`;
   for (const d of document.querySelectorAll('#app details[data-key]')) d.open = detailsOpen.has(d.dataset.key);
   document.title = `Blankfire · ${tr('Bot de práctica')}`;
@@ -860,6 +897,12 @@ document.addEventListener('click', async (e) => {
   if (a === 'toggle') { const id = b.dataset.id; open.has(id) ? open.delete(id) : open.add(id); render(); return; }
   if (a === 'filter') { filter = b.dataset.f; render(); return; }
   if (a === 'tour') { openTour(); return; }
+  if (a === 'autoLearnToggle') {
+    const cur = store.config?.autoLearn !== false;
+    await act('botConfig', { config: { autoLearn: !cur } });
+    toast(tr(cur ? 'Ya no aprende en segundo plano' : 'Aprenderá en segundo plano mientras la app esté abierta'));
+    return;
+  }
   if (a === 'learnToggle') {
     const live = store.session && ['running', 'paused'].includes(store.session.status);
     const cur = (live ? store.session.config : store.config)?.learn !== false;
