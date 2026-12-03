@@ -73,6 +73,7 @@ let statsPeriod = 'all';
 let openRow = null;
 let justOpened = null;   // el detalle recién abierto se despliega con animación (solo esa vez)
 let confirmReset = false;
+let resetDraft = null;   // saldo escrito para el reinicio: sobrevive a que la pantalla se vuelva a pintar
 let touring = null;
 
 // ---------- Pro ----------
@@ -515,10 +516,10 @@ function renderSettings() {
     <h2>Empezar de cero</h2>
     <div class="danger">
       <p>Cierra esta cuenta y abre una nueva. El historial actual se guarda abajo en «Cuentas anteriores»; las posiciones abiertas se descartan.</p>
-      <div class="f-row"><label for="s-start">Saldo inicial nuevo</label><span class="inp"><input id="s-start" inputmode="decimal" value="${fmtNum(s.startBalance, 3)}"><span>SOL</span></span></div>
+      <div class="f-row"><label for="s-start">Saldo inicial nuevo</label><span class="inp"><input id="s-start" inputmode="decimal" autocomplete="off" value="${esc(resetDraft ?? fmtNum(s.startBalance, 3))}"><span>SOL</span></span></div>
       <div class="btn-row">
         ${confirmReset
-          ? '<button class="btn warn" data-act="resetYes">Sí, reiniciar</button><button class="btn plain" data-act="resetNo">Cancelar</button>'
+          ? `<button class="btn warn" data-act="resetYes">${tr('Sí, reiniciar con {b} SOL', { b: fmtNum(parseNum(resetDraft), 3) })}</button><button class="btn plain" data-act="resetNo">Cancelar</button>`
           : '<button class="btn plain" data-act="reset">Reiniciar cuenta</button>'}
       </div>
     </div>
@@ -724,11 +725,17 @@ document.addEventListener('click', async (e) => {
     await send({ type: 'saveSettings', settings: { autoPreset: on } });
   }
   if (act === 'guide') { await send({ type: 'saveUi', ui: { onboarded: false } }); t.closest('[data-act]').textContent = tr('Listo'); }
-  if (act === 'reset') { confirmReset = true; renderSettings(); }
-  if (act === 'resetNo') { confirmReset = false; renderSettings(); }
+  if (act === 'reset') {
+    resetDraft = $('#s-start').value;
+    const sb = parseNum(resetDraft);
+    if (!(sb > 0)) { $('#s-start').setAttribute('aria-invalid', 'true'); $('#s-start').focus(); return; }
+    confirmReset = true; renderSettings();
+    $('[data-act="resetYes"]')?.focus({ preventScroll: true });
+  }
+  if (act === 'resetNo') { confirmReset = false; resetDraft = null; renderSettings(); }
   if (act === 'resetYes') {
-    const sb = parseNum($('#s-start').value);
-    confirmReset = false;
+    const sb = parseNum($('#s-start')?.value ?? resetDraft);
+    confirmReset = false; resetDraft = null;
     const r = await send({ type: 'reset', startBalance: sb > 0 ? sb : undefined });
     if (r.ok) { st = r.data; quotes = {}; render(); }
   }
@@ -1115,3 +1122,8 @@ function endTour(finished) {
   setTab(finished ? 'wallet' : t.saved.tab);
   send({ type: 'saveUi', ui: finished ? { popupToured: true, popupTourResume: null } : { popupToured: true } });
 }
+
+// Lo que escribes en «Saldo inicial nuevo» no se pierde si la ventana se repinta (cambia el precio, llega un trade…).
+document.addEventListener('input', (e) => {
+  if (e.target?.id === 's-start') { resetDraft = e.target.value; e.target.removeAttribute('aria-invalid'); }
+});

@@ -2121,4 +2121,5 @@ export const EN = {
   "Ya ha aprendido de {n} sin que operes.": "It has already learned from {n} without you trading.",
   "Ya no aprende en segundo plano": "No longer learning in the background",
   "Aprenderá en segundo plano mientras la app esté abierta": "It will learn in the background while the app is open",
+  "Sí, reiniciar con {b} SOL": "Yes, restart with {b} SOL",
 };

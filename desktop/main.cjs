@@ -34,6 +34,16 @@ function trayIcon() {
 const AUMID = 'gg.blankfire.desktop';
 const APP_ARGS = [path.resolve(__dirname)];
 app.setAppUserModelId(AUMID);
+// Si «Arrancar con Windows» estaba puesto con el electron.exe genérico, se pasa a Blankfire.exe (mismo arranque, otro nombre).
+app.whenReady().then(() => {
+  if (process.platform !== 'win32' || !/blankfire\.exe$/i.test(process.execPath)) return;
+  const old = require('node:path').join(require('node:path').dirname(process.execPath), 'electron.exe');
+  const args = [...APP_ARGS, '--hidden'];
+  if (app.getLoginItemSettings({ path: old, args }).openAtLogin) {
+    app.setLoginItemSettings({ openAtLogin: false, path: old, args });
+    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args });
+  }
+}).catch(() => {});
 // Windows solo enseña los avisos de una app si su acceso directo del menú Inicio lleva su identificador:
 // se crea (o se arregla) al arrancar, y el del escritorio también.
 function ensureShortcuts() {

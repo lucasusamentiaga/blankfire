@@ -3,6 +3,17 @@
     "ai": false
   },
   "releases": {
+    "1.34.1": {
+      "date": "2026-12-03",
+      "es": [
+        "Arreglado: al reiniciar la cuenta con un saldo concreto se perdía lo escrito y volvía a 10 SOL. Ahora se respeta, y el botón de confirmar dice con cuánto vas a empezar",
+        "App de escritorio: se llama «Blankfire» en el Administrador de tareas y la barra de tareas (antes salía «Electron»)"
+      ],
+      "en": [
+        "Fixed: restarting the account with a specific balance lost what you typed and went back to 10 SOL. It now keeps it, and the confirm button says how much you'll start with",
+        "Desktop app: it's now called «Blankfire» in Task Manager and the taskbar (it used to say «Electron»)"
+      ]
+    },
     "1.34.0": {
       "date": "2026-12-02",
       "es": [

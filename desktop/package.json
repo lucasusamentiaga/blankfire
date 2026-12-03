@@ -1,14 +1,17 @@
 {
   "name": "blankfire-desktop",
   "productName": "Blankfire",
-  "version": "1.34.0",
+  "version": "1.34.1",
   "private": true,
   "description": "Blankfire: el bot de práctica y de dinero real, sin depender del navegador.",
   "main": "main.cjs",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "brand": "node scripts/brand.cjs",
+    "postinstall": "node scripts/brand.cjs"
   },
   "devDependencies": {
-    "electron": "33.2.1"
+    "electron": "33.2.1",
+    "rcedit": "^4.0.1"
   }
 }

@@ -13,18 +13,11 @@ Extensión para Opera GX y Chrome (Manifest V3). Español e inglés.
 - **Stop, Take y stop dinámico** que se ejecutan solos, aunque cierres la pestaña, y **órdenes límite** («compra si baja a…»).
 - **Chequeo de monedas**: lee lo que Padre ya enseña (top 10 holders, dev, snipers que siguen dentro, insiders, bundles, liquidez y autoridades del token) y lo marca en verde, ámbar o rojo con el porqué. Etiqueta cada tarjeta de Trenches con «Bien / Ojo / Evitar» y guarda el resultado al comprar para que la revisión avise si entraste en una moneda peligrosa. Umbrales en `lib/screen.js`, con rigor prudente, normal o arriesgado.
 - **Radar** (`radar/`, `lib/radar.js`): temas de moda (palabras repetidas entre las monedas que salen, comparadas con hace 1 h), ballenas en directo (últimas 300 operaciones del pool en GeckoTerminal, solo en la beta gratis) y wallets que sigues con historial de Helius (clave del usuario, permiso opcional `mainnet.helius-rpc.com`): patrón de entrada, aguante y acierto. El bot usa las compras recientes de esas wallets.
-- **Dinero real automático** (`lib/solana.js`, `lib/vault.js`, `lib/vendor/ed25519.js`): wallet propia del bot generada en la extensión; clave cifrada con AES-256-GCM + PBKDF2-SHA256 (600.000 rondas); descifrada solo en `chrome.storage.session`; compras y ventas por Jupiter firmadas localmente (noble-curves, empaquetada); RPC por Helius con la clave del usuario; retiradas solo a la dirección fijada; límites duros, freno diario y pánico. Las órdenes `real*`, `bot*`, `wallet*` y `saveKeys` solo se aceptan desde páginas de la extensión.
-- **Seguridad del dinero real** (1.22): escrituras atómicas en fila (un pánico no lo pisa nada), compras sin confirmar apuntadas como pendientes, repaso de tokens huérfanos cada minuto, ventas pendientes con reintento automático y «Vender ya», ensayo (`simulateTransaction`) antes de cada envío que bloquea operaciones que sacarían más SOL de lo previsto, reserva para vender al retirar y respuestas raras de la red tratadas como error, nunca como cero. Test: `tests/t46.mjs`.
-- **Seguridad, indicadores y restricciones del bot** (1.23): agente de Seguridad con RugCheck (`/v1/tokens/{mint}/report/summary`, caché 10 min, máx. 12/min), agente de Indicadores (RSI 14, EMA 9/21, pico de volumen, distancia al máximo) sobre velas de GeckoTerminal, restricciones (racha de pérdidas, caída de SOL, horas malas aprendidas de las operaciones del bot) y repaso de sí / no por decisión. Test: `tests/t47.mjs`.
-- **App de escritorio** (1.24, carpeta `desktop/`): Electron que carga el mismo `Fogueo/background.js` con un shim de `chrome.*` (`desktop/shim.mjs`: almacenamiento en JSON con escritura atómica, alarmas, avisos de Windows, mensajería). Las páginas se sirven por el protocolo `blankfire://app/` con CSP propia; la sesión con la clave abierta nunca sale del proceso principal. Se queda en la bandeja; «Arrancar con Windows» desde su menú. Tests: `tests/t48.mjs` (motor en Node) y `tests/t49.mjs` (la app real con Electron; en Linux con `xvfb-run`).
-  - Instalar: `cd desktop` → `npm install` → acceso directo a `desktop\node_modules\electron\dist\electron.exe` con el argumento `"<ruta>\desktop"`.
-- **Ritmos y costes reales** (1.24): Prudente / Equilibrado / Rápido (`PACES` en `lib/bot.js`) ajustan frecuencia, objetivo, stop y tiempo máximo; la práctica simula por defecto con los costes de la wallet del bot (`WALLET_COSTS`).
-- **1.25**: prueba completa con 0,01 SOL (`realSmoke`, USDC ida y vuelta), precios en directo de Jupiter Price v3 para las posiciones, comparación de ritmos con velas de 6 h (`lib/backtest.js`, test `t51`), avisos por Telegram (permiso opcional `api.telegram.org`, token en las claves) y actualización de la app de escritorio con `git pull` desde la bandeja.
-- **1.26**: agente de Estructura (`structureAgent`: volumen/liquidez, presión en 5 min-1 h-6 h, ritmo del interés, fase y edad), indicadores para memecoins (extensión sobre EMA21 en vez de RSI alto; vuelta a la media), promoción pagada ya no suma, y aprendizaje de tus operaciones (`featuresOf`, `learnFromTrades`).
-- **Copiloto con dinero real** (fase 5): avisos de compra y venta del bot con tamaño, slippage y stop, como notificación y en el panel de Padre. Se desbloquea con 20 operaciones simuladas en positivo; Blankfire nunca firma ni toca la wallet.
+- **Bot de práctica que aprende solo**: busca monedas, las debate entre 12 cerebros, compra, vigila y vende con SOL de práctica, y se corrige con sus aciertos y errores. Todo el detalle en [El bot](#el-bot).
+- **Copiloto y dinero real** (opcional, fase 5): avisos de compra y venta del bot para que operes tú y, si lo activas, una wallet propia del bot con límites duros. Ver [Dinero real](#dinero-real).
 - **Dónde pierdes** (`lib/diag.js`): resultados por tramo de market cap al entrar, franja horaria, tiempo aguantando y re-entradas en la misma moneda, con conclusiones solo cuando hay muestra suficiente.
 - **Repetición** (`replay/`, `lib/replay.js`): juega una operación vela a vela con el futuro tapado (1x, 2x, 5x) y luego prueba entradas en cualquier vela con tu stop y objetivo, comisiones incluidas. Velas de GeckoTerminal solo en la beta gratis; con el Pro de pago, los precios que guarda Blankfire.
-- **Bot de práctica** (`bot/`, `lib/bot.js`): cuatro agentes (dinero inteligente, tendencias, debate con veto anti-rug, ruta y slippage con Jupiter) y un ejecutor con límites duros (stop entre −6 % y −8 %, saldo fijo por sesión, freno por pérdida, impacto y coste de ida y vuelta máximos). Registro de cada decisión y resumen cada 12 h. Solo SOL de práctica con saldo propio: no toca la cuenta ni ninguna wallet.
+- **Avisos por Telegram** (permiso opcional `api.telegram.org`, token guardado con las claves) y **comparación de ritmos** con las velas de las últimas 6 h (`lib/backtest.js`).
 - **Escudo anti-rug**: busca copias de monedas anteriores en DexScreener (y no marca a la que va ganando), lee las velas de 1 minuto de GeckoTerminal (velas de rug, pump & dump, caída desde el máximo, volumen de bots), cuenta las monedas del dev, las wallets recién creadas y los holders para su market cap, y da una nota de 0 a 100. En modo estricto, antes de comprar una moneda en rojo te enseña los motivos y pide confirmar (`lib/shield.js`).
 - **Optimizar Padre con un clic**: un botón (en el panel y en Ajustes del popup) pone en tu cuenta de Padre P1 para nuevos pares (prio 0,001 · tip 0,001 · slippage 25/40 %), P2 para graduados (0,0005 · 0,001 · 12/25 %) y P3 para salidas urgentes, con MEV «Secure», y deja visibles en Trenches los datos del chequeo. Pide confirmación, guarda copia y se puede deshacer (`content/padre-setup.js`).
 - **Comisiones reales**: 1 % de Padre + la «Tax» que Padre enseña en cada token; si no se ve, se estima (1,25 % en la curva de pump.fun, de 1,25 % a 0,30 % en PumpSwap por tramos de market cap en SOL, 0,25 % en Raydium). Prioridad y tip de Jito se cobran en cada transacción; con MEV protegido una orden fallida no cuesta nada.
@@ -40,6 +33,76 @@ Extensión para Opera GX y Chrome (Manifest V3). Español e inglés.
 - Precios de **DexScreener** y **Jupiter** (para tokens recién creados), con **GeckoTerminal** de respaldo si Jupiter empieza a pedir clave. En Ajustes hay una guía de 4 pasos para conseguir la clave gratuita de Jupiter (developers.jup.ag/portal) y se comprueba al guardarla. No toca tu wallet ni tu cuenta de Padre.
 
 - **Conectar Phantom a Padre**: en Ajustes hay una guía de 6 pasos para instalar Phantom en Opera GX (o Chrome), crear la wallet, entrar en trade.padre.gg y depositar SOL, con avisos de seguridad. Blankfire nunca necesita tu wallet.
+
+## El bot
+
+El bot de práctica (`bot/`, `lib/bot.js`, motor en `background.js`) opera solo con un saldo de SOL de práctica propio: no toca tu cuenta de Blankfire ni ninguna wallet. Al abrirlo por primera vez sale un **recorrido guiado** que ilumina cada parte de la pantalla (botón «Recorrido» para repetirlo).
+
+### Cómo decide
+
+1. **Busca** monedas de Solana entre las más activas en 5 min y 1 h y las recién creadas (GeckoTerminal), y las tomadas por la comunidad, con perfil o con promoción (DexScreener).
+2. **Restricciones**: descansa tras 3 pérdidas seguidas, si SOL cae un 3 % en una hora o en las horas en que el propio bot pierde.
+3. **Filtros**: liquidez, market cap, edad, volumen, operaciones, subida máxima en 1 h, redes sociales e informe de RugCheck.
+4. **Investiga a fondo** las 4 mejores (escudo anti-rug + informe completo de RugCheck: historial del creador, insiders, holders).
+5. **Cerebros** (cada uno mira una cosa y da su nota):
+
+| Cerebro | Qué hace |
+|---|---|
+| Buscador | De dónde salió la moneda y en qué puesto quedó |
+| Seguridad | Permisos del token, reparto de holders, insiders y creador; veta si el creador ha hundido 5 o más monedas |
+| Estructura | Volumen frente a liquidez, presión compradora y fase |
+| Dinero inteligente | Quién compra y con qué prisa (incluidas las wallets que sigues) |
+| Tendencias | Momento del precio |
+| Indicadores | RSI 14, EMA 9/21, volumen y distancia al máximo en velas de 1 min |
+| Sesgo del mercado | Ánimo del día (SOL, cuántas monedas suben, últimas operaciones): sube o baja el listón |
+| Debate | Un toro y un oso discuten la moneda; el oso puede vetarla |
+| Tamaño | Cuánto comprar: saldo, convicción, urgencia y como mucho el 1 % de la liquidez |
+| Ruta | Simula la compra en Jupiter y descarta si mueve el precio más de un 3 % |
+| **Guardián** | Con la moneda abierta vigila su liquidez: si cae un 40 % desde la entrada, vende sin esperar al stop |
+| **Sombra** | Sigue sin dinero las monedas que descarta, con las mismas salidas, para saber si acertó al descartarlas |
+
+6. **Nota final** = 35 % dinero inteligente + 25 % tendencias + 40 % debate, más lo aprendido. Compra si supera el listón del ritmo y nadie veta, **con el precio fresco de Jupiter**: si se ha movido más de un 6 % desde DexScreener, no compra (llegaría tarde).
+7. **Vende** por stop, objetivo, stop que sigue al precio, protección de lo ganado, tiempo sin moverse o el Guardián. Freno: si la sesión pierde un 25 %, vende todo y se para.
+
+| Ritmo | Busca cada | Vigila cada | Stop | Objetivo | Máx. abiertas | Aguanta |
+|---|---|---|---|---|---|---|
+| Prudente | 2 min | 30 s | −7 % | +40 % | 2 | 45 min |
+| Equilibrado | 1 min | 15 s | −7 % | +25 % | 2 | 20 min |
+| Rápido | 20 s | 5 s | −6 % | +12 % | 3 | 8 min |
+
+En Opera nunca va más rápido que cada 30 s; en la app de escritorio, sí.
+
+### Cómo aprende
+
+- **De sus operaciones** (`learnModel`, `learnAdjust`): compara ganadoras y perdedoras por cada cerebro y dato de la moneda, y sube o baja la nota de las monedas parecidas. Prudente a propósito: confianza = operaciones ÷ (operaciones + 60), cada señal como mucho ±0,04 y en total entre −0,20 y +0,15. Empieza a corregirse a partir de 12 operaciones.
+- **El listón**: si sus compras con la nota más justa pierden, exige más (hasta +0,08).
+- **Las fuentes**: las que le salen mal (por ejemplo, las promocionadas) pesan menos.
+- **Memoria de errores**: no repite en 6 h una moneda que le hizo perder por stop y resta nota a los creadores que ya le hicieron perder.
+- **Las salidas** (`learnedExitCfg`): si muchas perdedoras llegaron a ir ganando un 5 %, sigue el precio antes; si las que vende por tiempo pierden, sale antes. Solo se vuelven más prudentes, nunca más arriesgadas.
+- **Lo que descarta** (cerebro Sombra): el doble de datos sin arriesgar nada.
+- **Entrenar** (botón junto a «Arrancar práctica»): opera mucho y rápido para aprender antes (cada 12 s en escritorio, hasta 5 a la vez, entradas del 8 %, salidas cortas y listón bajo para explorar). Los vetos de seguridad siguen. No cuenta para el dinero real, no se copia nunca y no entra en «Cómo le va de verdad».
+- **En segundo plano** (solo app de escritorio): sin sesión en marcha, un observador busca cada 90 s y sigue monedas sin dinero, **sin comprar nunca**, para que el bot llegue entrenado. Se puede apagar.
+- Todo se apaga con el interruptor de «Lo que ha aprendido»; lo aprendido se conserva.
+
+### Lo que ves
+
+«Ahora mismo» (qué hace y cuánto falta para la próxima búsqueda), gráfico del valor de la sesión con cada compra y venta, embudo y mapa de cerebros de la última decisión, registro con el motivo de cada decisión, posiciones con su zona de stop y objetivo, **Cómo le va de verdad** (resultado medio por operación con comisiones, aciertos, por qué vendió y cuántas operaciones faltan para 100, la muestra a partir de la cual dejaría de ser suerte), **Qué cerebros aciertan**, **Lo que ha aprendido** y **Lo que descartó**.
+
+> Los cerebros son reglas escritas a mano sobre datos públicos, no una IA. Ganar en práctica no demuestra ventaja real: fíate solo del resultado medio por operación, con comisiones, a partir de unas 100 operaciones normales (sin entrenamiento).
+
+## Dinero real
+
+- **Copiloto**: se desbloquea con 20 operaciones de práctica normales y en positivo tras comisiones (el entrenamiento no cuenta). Avisa de cada compra y venta del bot con tamaño, slippage y stop; operas tú en Padre.
+- **Modo automático** (`lib/solana.js`, `lib/vault.js`, `lib/vendor/ed25519.js`): wallet propia del bot generada en la extensión; clave cifrada con AES-256-GCM + PBKDF2-SHA256 (600.000 rondas) y descifrada solo en memoria de sesión; compras y ventas por Jupiter firmadas localmente; RPC por Helius con la clave del usuario; retiradas solo a la dirección fijada; límites duros, freno diario y pánico. Antes de cada envío ensaya la transacción y la bloquea si sacaría más SOL del previsto. Nada de esto se enciende solo.
+
+## App de escritorio
+
+Carpeta `desktop/`: Electron que carga el mismo `Fogueo/background.js` con un shim de `chrome.*` (`desktop/shim.mjs`). Ventajas frente a Opera: el bot va más rápido, sigue funcionando con el navegador cerrado, aprende en segundo plano y se queda en la bandeja («Arrancar con Windows» desde su menú). La clave abierta nunca sale del proceso principal.
+
+1. `cd desktop` → `npm install` (crea además `Blankfire.exe`, una copia de Electron con el nombre y el icono de Blankfire).
+2. Crea un acceso directo a `desktop\node_modules\electron\dist\Blankfire.exe` con el argumento `"<ruta>\desktop"`.
+
+Es normal ver 4 procesos «Blankfire» en el Administrador de tareas (principal, ventana, GPU y red) que suman unos 100–150 MB y casi nada de CPU.
 
 ## Instalar (sin empaquetar)
 
@@ -115,13 +178,16 @@ Fogueo/              La extensión
   background.js      Service worker: cuenta, precios, simulación, TP/SL y órdenes
   content/           Panel dentro de Padre (Shadow DOM), recorrido guiado y etiquetas de Trenches (scan.js)
   popup/             Ventana del icono: cartera, historial, estadísticas y ajustes
-  lib/               Lógica compartida (simulación, formato, Pro: review.js y pro.js) e idiomas
+  bot/               Pantalla del bot de práctica y su recorrido guiado (tour.js)
+  lib/               Lógica compartida (simulación, bot y aprendizaje en bot.js, formato, Pro) e idiomas
   _locales/          Nombre y descripción en español e inglés
 updates.json         Novedades de cada versión (las enseña el aviso de actualización)
 actualizar.bat       Descarga la última versión con Git
 Marca Blankfire/     Lámina de la marca, filosofía visual y fuentes para regenerar los iconos
 server/              Servidor del análisis con IA (Supabase Edge Function + SQL)
 docs/                Términos de uso y política de privacidad
+desktop/             App de escritorio (Electron) con el mismo motor
+tiktok/              Vídeos de TikTok de la marca (guion, voz clonada, subtítulos karaoke, portada)
 tests/               Pruebas de extremo a extremo con Playwright
 ```
 
@@ -134,7 +200,7 @@ npx playwright install chromium
 PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 npm test
 ```
 
-`core.test.mjs` comprueba los cálculos (simulación, curva de pump.fun, formatos y estadísticas) sin navegador. El resto carga la extensión en Chromium, simula las APIs de precios y Padre, y comprueba compras y ventas parciales, recuperar lo invertido, TP/SL, stop dinámico, órdenes límite, límite diario, recorridos en distintas situaciones, casos visuales extremos e idiomas.
+`core.test.mjs` comprueba los cálculos (simulación, curva de pump.fun, formatos y estadísticas) sin navegador. El resto carga la extensión en Chromium, simula las APIs de precios y Padre, y comprueba compras y ventas parciales, recuperar lo invertido, TP/SL, stop dinámico, órdenes límite, límite diario, recorridos en distintas situaciones, casos visuales extremos e idiomas. Las del bot (`t39`, `t47`–`t59`) prueban cada cerebro, el aprendizaje, el entrenamiento, la Sombra, el Guardián, el modo en segundo plano, la app de escritorio (`t49`, con `xvfb-run` en Linux) y sesiones largas con mercado simulado (`t50`).
 
 ## Marca
 
