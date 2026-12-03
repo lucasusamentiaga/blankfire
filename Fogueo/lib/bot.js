@@ -34,7 +34,7 @@ export const BOT_DEFAULTS = {
   learn: true,          // aprende de sus operaciones: ajusta la nota, el listón y la memoria de errores
   autoLearn: true,      // en la app de escritorio, sin sesión: sigue monedas sin dinero para llegar entrenado
   filters: {
-    minLiqUsd: 15000,
+    minLiqUsd: 60000,   // con datos reales: por debajo, comisiones e impacto se comen la operación
     minMcUsd: 25000,
     maxMcUsd: 5000000,
     minAgeMin: 15,

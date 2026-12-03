@@ -79,7 +79,7 @@ globalThis.fetch = async (url, o) => {
   return baseFetch(url, o);
 };
 for (const c of coins) { c.h1 = 25; }
-let st = await page({ type: 'botStart', config: { budgetSol: 1, pace: 'balanced', usePace: true } });
+let st = await page({ type: 'botStart', config: { budgetSol: 1, pace: 'balanced', usePace: true, filters: { minLiqUsd: 15000 } } });
 ok(st.ok, 'arranca');
 let s, maxShadow = 0; const every = [...coins];
 for (let i = 0; i < 480; i++) {

@@ -42,7 +42,7 @@ El bot de práctica (`bot/`, `lib/bot.js`, motor en `background.js`) opera solo 
 
 1. **Busca** monedas de Solana entre las más activas en 5 min y 1 h y las recién creadas (GeckoTerminal), y las tomadas por la comunidad, con perfil o con promoción (DexScreener).
 2. **Restricciones**: descansa tras 3 pérdidas seguidas, si SOL cae un 3 % en una hora o en las horas en que el propio bot pierde.
-3. **Filtros**: liquidez, market cap, edad, volumen, operaciones, subida máxima en 1 h, redes sociales e informe de RugCheck.
+3. **Filtros**: liquidez (60.000 $ por defecto: por debajo, las comisiones se comen la operación), market cap, edad, volumen, operaciones, subida máxima en 1 h, redes sociales e informe de RugCheck.
 4. **Investiga a fondo** las 4 mejores (escudo anti-rug + informe completo de RugCheck: historial del creador, insiders, holders).
 5. **Cerebros** (cada uno mira una cosa y da su nota):
 

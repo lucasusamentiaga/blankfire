@@ -27,3 +27,5 @@ tiktok/cola/
 tiktok/node_modules/
 tiktok/package-lock.json
 desktop/blankfire.ico
+tools/grid-coins.json
+tools/grid-result.json

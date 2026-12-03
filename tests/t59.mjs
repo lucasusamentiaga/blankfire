@@ -78,6 +78,14 @@ globalThis.fetch = async (url, o) => {
   if (u.includes('/price/v3')) { const out = {}; for (const c of coins) if (u.includes(c.addr)) out[c.addr] = { usdPrice: c.px }; return json(out); }
   return baseFetch(url, o);
 };
+// Migración de ajustes: el mínimo de liquidez viejo por defecto (15.000 $) pasa al nuevo; uno elegido a mano se respeta.
+for (const [had, want] of [[15000, 60000], [30000, 30000]]) {
+  await chrome.storage.local.set({ blankfireBot: { config: { filters: { minLiqUsd: had } }, session: null, past: [] } });
+  await page({ type: 'botConfig', config: {} });
+  const got = (await chrome.storage.local.get('blankfireBot')).blankfireBot;
+  ok(got.config.filters.minLiqUsd === want && got.cfgV === 2, `liquidez mínima guardada ${had} → ${got.config.filters.minLiqUsd}`);
+}
+await chrome.storage.local.set({ blankfireBot: { config: {}, session: null, past: [] } });
 const obs = async (n, ms = 30000) => { for (let i = 0; i < n; i++) { clock += ms; step(); await globalThis.__bfObserve(); } };
 let full = await state();
 ok(!full.session && !full.observer, 'sin sesión y antes de la primera vuelta, no hay observador');

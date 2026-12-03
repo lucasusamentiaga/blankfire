@@ -1543,6 +1543,12 @@ let botChain = Promise.resolve();
 function botRun(fn) {
   const run = botChain.then(async () => {
     const store = (await chrome.storage.local.get(BOT_KEY))[BOT_KEY] || { config: cleanConfig(BOT_DEFAULTS), session: null, past: [] };
+    // 1.35.1: la liquidez mínima por defecto pasa de 15.000 $ a 60.000 $ (con 48 monedas reales, por debajo es donde
+    // más pierde: comisiones e impacto pesan el doble). Solo se cambia si seguía el valor viejo, es decir, si nunca lo tocaste.
+    if (!store.cfgV || store.cfgV < 2) {
+      if (store.config?.filters?.minLiqUsd === 15000) store.config.filters.minLiqUsd = BOT_DEFAULTS.filters.minLiqUsd;
+      store.cfgV = 2;
+    }
     const out = await fn(store);
     await chrome.storage.local.set({ [BOT_KEY]: store });
     return out;

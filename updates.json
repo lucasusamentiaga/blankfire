@@ -3,6 +3,15 @@
     "ai": false
   },
   "releases": {
+    "1.35.1": {
+      "date": "2026-12-03",
+      "es": [
+        "Ajuste por defecto respaldado por datos reales: la liquidez mínima pasa de 15.000 $ a 60.000 $. Con 48 monedas y 45.715 velas reales, las de menos liquidez eran las que más perdían (comisiones e impacto pesan el doble). Si lo habías cambiado a mano, se respeta"
+      ],
+      "en": [
+        "Default backed by real data: minimum liquidity goes from $15,000 to $60,000. Across 48 coins and 45,715 real candles, the lowest-liquidity ones lost the most (fees and price impact weigh double). If you had changed it yourself, it's kept"
+      ]
+    },
     "1.35.0": {
       "date": "2026-12-03",
       "es": [

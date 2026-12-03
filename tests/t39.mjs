@@ -55,6 +55,8 @@ const pg = await ctx.newPage();
 pg.on('pageerror', (e) => errors.push(e.message));
 await pg.goto(`chrome-extension://${id}/bot/bot.html`); await pg.waitForTimeout(500);
 await pg.evaluate(() => new Promise((res) => chrome.runtime.sendMessage({ type: 'saveSettings', settings: { lang: 'es' } }, res)));
+// Las monedas simuladas tienen poca liquidez: se baja el mínimo para probar lo que viene después del filtro.
+await pg.evaluate(() => new Promise((res) => chrome.runtime.sendMessage({ type: 'botConfig', config: { filters: { minLiqUsd: 15000 } } }, res)));
 await pg.reload(); await pg.waitForTimeout(900);
 const store = () => sw.evaluate(() => chrome.storage.local.get('blankfireBot').then((g) => g.blankfireBot));
 
