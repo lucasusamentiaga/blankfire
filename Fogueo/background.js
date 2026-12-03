@@ -175,17 +175,37 @@ async function jupJson(path) {
   return res.json();
 }
 
-// GeckoTerminal: respaldo para tokens recién lanzados si Jupiter no responde.
-let gtNextAt = 0;
-async function gtJson(path) {
-  const wait = gtNextAt - Date.now();
-  if (wait > 4000) throw new Error('GeckoTerminal ocupado');   // no hacemos esperar más de 4 s a nadie
-  gtNextAt = Math.max(Date.now(), gtNextAt) + 2100;   // ≤ 30 por minuto
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  const res = await fetch(GT + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
-  if (res.status === 429) { gtNextAt = Date.now() + 15000; throw new Error('GeckoTerminal 429'); }
-  if (!res.ok) throw new Error(`GeckoTerminal ${res.status}`);
-  return res.json();
+// GeckoTerminal: unas 30 peticiones por minuto por IP. TODAS las peticiones pasan por esta cola, una cada 2,2 s.
+// Quien tiene prisa (precio, repetición) espera como mucho 4 s; el bot, que trabaja en segundo plano, hasta 20 s.
+// Si GeckoTerminal responde 429 se le deja descansar 30 s: insistir solo alarga el bloqueo.
+const GT_GAP = globalThis.BLANKFIRE_TEST ? 0 : 2200;   // en las pruebas el mercado es simulado: sin esperas reales
+const mono = () => performance.now();   // reloj real: no se adelanta ni se atrasa con el del sistema
+let gtQueue = Promise.resolve(), gtLast = -1e9, gtPauseUntil = 0;
+function gtJson(path, { maxWait = 4000 } = {}) {
+  const asked = mono();
+  const run = gtQueue.then(async () => {
+    if (mono() < gtPauseUntil) throw new Error('GeckoTerminal en pausa');
+    const wait = Math.max(0, gtLast + GT_GAP - mono());
+    if (mono() + wait - asked > maxWait) throw new Error('GeckoTerminal ocupado');
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    gtLast = mono();
+    const res = await fetch(GT + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (res.status === 429) { gtPauseUntil = mono() + 30000; throw new Error('GeckoTerminal 429'); }
+    if (!res.ok) throw new Error(`GeckoTerminal ${res.status}`);
+    return res.json();
+  });
+  gtQueue = run.catch(() => {});
+  return run;
+}
+// El pool principal de una moneda casi nunca cambia: se recuerda 30 min (la mitad de peticiones para las velas).
+const gtPoolCache = new Map();
+async function gtPoolOf(mint, opts) {
+  const c = gtPoolCache.get(mint);
+  if (c && Date.now() - c.at < 30 * 60e3) return c.pool;
+  const j = await gtJson(`/networks/solana/tokens/${mint}/pools?page=1`, opts);
+  const pool = j?.data?.[0]?.attributes?.address || null;
+  if (pool) { gtPoolCache.set(mint, { at: Date.now(), pool }); if (gtPoolCache.size > 500) gtPoolCache.delete(gtPoolCache.keys().next().value); }
+  return pool;
 }
 
 async function gtQuote(mint) {
@@ -788,10 +808,9 @@ async function shieldFor({ mint, name, symbol, createdAt, mcUsd }) {
   const chartP = (async () => {
     // Las velas de GeckoTerminal solo en la beta gratis (su API sin clave no incluye uso comercial).
     if (proSelling()) return null;
-    const pools = await fetch(`${GT}/networks/solana/tokens/${mint}/pools?page=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(7000) }).then((r) => (r.ok ? r.json() : null));
-    const pool = pools?.data?.[0]?.attributes?.address;
+    const pool = await gtPoolOf(mint, { maxWait: 20000 });
     if (!pool) return null;
-    const o = await fetch(`${GT}/networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=90&currency=usd`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(7000) }).then((r) => (r.ok ? r.json() : null));
+    const o = await gtJson(`/networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=90&currency=usd`, { maxWait: 20000 });
     const rows = o?.data?.attributes?.ohlcv_list || [];
     return { ...analyzeChart(rows), ind: indicators(rows) };
   })();
@@ -1707,23 +1726,35 @@ async function botScan(s, settings, sol, now, store = {}) {
       pushLog(s, { kind: 'skip', stage: 'council', symbol: pair.baseToken.symbol, addr, score: verdict.score, agents, reason: slots > 0 ? verdict.reason : { t: 'sin hueco: ya tiene {n} abiertas', v: { n: s.config.maxOpen } } }, now);
     }
     // Cerebro Sombra: lo que no compra, lo sigue sin dinero para saber si descartarlo fue acierto o error.
-    if (!s.positions['solana:' + addr]) shadowOpen(s, { pair, quote, agents, verdict, vetoed: !!(debate.veto || safety.veto), sol, settings, now });
+    if (!s.positions['solana:' + addr]) {
+      // Por qué no la compró: vetada, nota baja, llegaba tarde (precio desfasado) o era buena pero no había hueco.
+      const vetoed = !!(debate.veto || safety.veto);
+      const why = vetoed ? 'veto' : drift != null && Math.abs(drift) > PRICE_DRIFT_MAX && verdict.action === 'skip' && /mientras lo estudiaba|cae un/.test(verdict.reason?.t || '') ? 'late' : verdict.action === 'buy' ? (s.observe ? 'would' : 'full') : 'score';
+      shadowOpen(s, { pair, quote, agents, verdict, vetoed, why, sol, settings, now });
+    }
   }
   if (!keep.length) { s.lastScan = { at: now, seen: pairs.length, pass: 0, debated: 0, bought: 0 }; pushLog(s, { kind: 'info', reason: { t: 'ninguna de las {n} monedas pasó los filtros', v: { n: pairs.length } } }, now); }
 }
 
 // ---------- Cerebro Sombra ----------
-function shadowOpen(s, { pair, quote, agents, verdict, vetoed, sol, settings, now }) {
-  s.shadow ||= {};
+function shadowOpen(s, { pair, quote, agents, verdict, vetoed, why = 'score', sol, settings, now }) {
+  s.shadow ||= {}; s.shadowSeen ||= {};
   const addr = pair.baseToken.address;
-  if (s.shadow[addr] || Object.keys(s.shadow).length >= SHADOW_MAX || !(quote?.priceUsd > 0)) return;
+  // La misma moneda no se sigue otra vez hasta pasada la espera normal: si no, una sola moneda llenaría el aprendizaje.
+  if (s.shadow[addr] || now - (s.shadowSeen[addr] || 0) < s.config.cooldownMin * 60e3) return;
+  if (Object.keys(s.shadow).length >= SHADOW_MAX || !(quote?.priceUsd > 0)) return;
   // Misma entrada que habría hecho (tamaño normal de la sesión), sin tocar el saldo.
   const size = s.config.budgetSol * s.config.sizePct / 100;
   const sim = simulateBuy({ solIn: size, quote, solUsd: sol, settings });
   if (!sim.ok || !(sim.qty > 0)) return;
+  // Coste de ida y vuelta, como en las reales: así se aplica igual la regla de no dejar que una ganadora acabe en pérdida.
+  const back = simulateSell({ qty: sim.qty, quote, solUsd: sol, settings: { ...settings, sellSlippagePct: 99 } });
+  const rtCostSol = Number.isFinite(back?.netSol) ? Math.max(0, sim.totalDebit - back.netSol) : null;
+  s.shadowSeen[addr] = now;
+  for (const [k, t] of Object.entries(s.shadowSeen)) if (now - t > 6 * 3600e3) delete s.shadowSeen[k];
   s.shadow[addr] = {
-    addr, symbol: pair.baseToken.symbol, openedAt: now, entryPrice: sim.fillPrice, peak: sim.fillPrice, qty: sim.qty, costSol: sim.totalDebit,
-    quote: { ...quote, icon: null }, vetoed, score: verdict.score, reason: verdict.reason,
+    addr, symbol: pair.baseToken.symbol, openedAt: now, entryPrice: sim.fillPrice, peak: sim.fillPrice, qty: sim.qty, costSol: sim.totalDebit, rtCostSol,
+    quote: { ...quote, icon: null }, vetoed, why, score: verdict.score, reason: verdict.reason,
     feat: agents.feat || null, brains: agents.brains || null, src: agents.src || null, creator: agents.creator || null,
   };
 }
@@ -1742,8 +1773,9 @@ async function shadowTick(s, sol, settings, now) {
     if (!ex) continue;
     const sell = simulateSell({ qty: p.qty, quote: { ...p.quote, priceUsd: price, at: now }, solUsd: sol, settings: { ...settings, sellSlippagePct: 99 } });
     const net = Number.isFinite(sell?.netSol) ? Math.max(0, sell.netSol) : 0;
-    s.shadowClosed.push({ shadow: true, vetoed: p.vetoed, symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, exit: ex.id, pnlPct: (net / p.costSol - 1) * 100, pnlSol: net - p.costSol,
+    s.shadowClosed.push({ shadow: true, vetoed: p.vetoed, why: p.why || (p.vetoed ? 'veto' : 'score'), symbol: p.symbol, addr: p.addr, openedAt: p.openedAt, closedAt: now, exit: ex.id, pnlPct: (net / p.costSol - 1) * 100, pnlSol: net - p.costSol,
       score: p.score, feat: p.feat, brains: p.brains, src: p.src, creator: p.creator, peakPct: (p.peak / p.entryPrice - 1) * 100 });
+    s.shadowSeen ||= {}; s.shadowSeen[p.addr] = now;
     delete s.shadow[p.addr];
   }
   if (s.shadowClosed.length > 300) s.shadowClosed.splice(0, s.shadowClosed.length - 300);
@@ -1909,7 +1941,7 @@ Object.assign(handlers, {
     const coins = [];
     for (const p of picks) {   // de una en una: GeckoTerminal permite unas 30 peticiones por minuto
       const pool = p.pairAddress;
-      const o = await fetch(`${GT}/networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=360&currency=usd`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const o = await gtJson(`/networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=360&currency=usd`, { maxWait: 20000 }).catch(() => null);
       const rows = o?.data?.attributes?.ohlcv_list || [];
       if (rows.length < 60) continue;
       const size = (cfg.budgetSol * cfg.sizePct) / 100;
@@ -2102,7 +2134,7 @@ const discoverCache = new Map();
 async function cachedList(key, url, ms = 60e3) {
   const c = discoverCache.get(key);
   if (c && Date.now() - c.at < ms) return c.data;
-  const data = await getJson(url).catch(() => null);
+  const data = await (url.startsWith(GT) ? gtJson(url.slice(GT.length), { maxWait: 20000 }) : getJson(url)).catch(() => null);
   if (data) discoverCache.set(key, { at: Date.now(), data });
   return data ?? c?.data ?? null;
 }

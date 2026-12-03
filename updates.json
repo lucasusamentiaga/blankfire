@@ -3,6 +3,21 @@
     "ai": false
   },
   "releases": {
+    "1.35.0": {
+      "date": "2026-12-03",
+      "es": [
+        "Aprendizaje más fino: lo reciente pesa más (vida media de 3 días), un solo pump o rug no puede enseñarle una regla y solo aprende diferencias que superan una prueba estadística; con resultados al azar no aprende nada",
+        "Arreglado: los cerebros se quedaban sin velas en los ritmos rápidos porque GeckoTerminal cortaba por exceso de peticiones. Ahora todas sus peticiones van en una cola que espera turno, y el pool de cada moneda se recuerda 30 min",
+        "Sombra corregida: ahora aplica la misma protección de ganancias que las operaciones reales, no sigue la misma moneda una y otra vez y separa por qué no compró (vetada, nota baja, sin hueco, llegaba tarde o, en segundo plano, «habría comprado»)",
+        "Las notas salen con coma en español, «Operaciones» pasa a «Cerradas», los resúmenes no ocupan sitio hasta que hay alguno y el gráfico no pinta un relleno raro al empezar"
+      ],
+      "en": [
+        "Finer learning: recent trades weigh more (3-day half-life), a single pump or rug can't teach it a rule and it only learns differences that pass a statistical test; with random results it learns nothing",
+        "Fixed: brains ran out of candles at fast paces because GeckoTerminal throttled too many requests. All its requests now go through a queue that waits its turn, and each coin's pool is remembered for 30 min",
+        "Shadow fixed: it now applies the same profit protection as real trades, doesn't follow the same coin over and over and records why it didn't buy (vetoed, low score, no slot, too late or, in the background, «would have bought»)",
+        "Scores use your language's decimal mark, «Trades» becomes «Closed», recaps take no space until there is one and the chart no longer draws an odd fill at the start"
+      ]
+    },
     "1.34.1": {
       "date": "2026-12-03",
       "es": [

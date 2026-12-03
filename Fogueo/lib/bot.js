@@ -527,27 +527,47 @@ export function learnFromTrades(closed, { min = 12 } = {}) {
 export const LEARN_MIN = 12;
 const LEARN_K = 60;
 const SRC_TXT = { hot5: 'las más activas en 5 min', hot1: 'las más activas en 1 h', new: 'las recién creadas', cto: 'las que tomó la comunidad', profile: 'las que tienen perfil', boost: 'las que pagan promoción' };
-export function learnModel(closed, { min = LEARN_MIN } = {}) {
+// Lo reciente pesa más (vida media de 3 días: el mercado de memecoins cambia rápido) y un solo pump o rug
+// no manda: cada resultado cuenta como mucho entre −60 % y +150 %.
+const LEARN_HALF_LIFE = 3 * 86400e3;
+const capPnl = (x) => clamp(x, -60, 150);
+function wstats(g, wt) {
+  let W = 0, W2 = 0, S = 0;
+  for (const c of g) { const w = wt(c); W += w; W2 += w * w; S += w * capPnl(c.pnlPct); }
+  const m = W > 0 ? S / W : 0;
+  let V = 0;
+  for (const c of g) { const w = wt(c); V += w * (capPnl(c.pnlPct) - m) ** 2; }
+  return { m, v: W > 0 ? V / W : 0, neff: W2 > 0 ? (W * W) / W2 : 0, W };
+}
+export function learnModel(closed, { min = LEARN_MIN, now = Date.now() } = {}) {
+  const wt = (c) => (Number.isFinite(c.closedAt) && c.closedAt < now ? 0.5 ** ((now - c.closedAt) / LEARN_HALF_LIFE) : 1);
   const all = (closed || []).filter((c) => c && Number.isFinite(c.pnlPct));
   // Memoria de errores: creadores que ya le hicieron perder con un stop (sirve desde la primera vez).
   const badCreators = {};
   for (const c of all) if (!c.shadow && c.creator && c.pnlPct < 0 && (c.exit === 'stop' || c.exit === 'halt')) badCreators[c.creator] = (badCreators[c.creator] || 0) + 1;
   const rows = all.filter((c) => c.feat || c.brains);
-  const n = rows.length, trust = n / (n + LEARN_K);
-  const out = { n, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators, exit: {} };
+  const n = rows.length;
+  // Confianza con el peso real de los datos: 100 operaciones de hace dos semanas valen menos que 100 de hoy.
+  const eff = rows.reduce((a, c) => a + wt(c), 0), trust = eff / (eff + LEARN_K);
+  const out = { n, eff, min, trust, signals: [], minAdj: 0, minWhy: null, src: {}, badCreators, exit: {} };
   if (n < min) return out;
   const val = (c, k) => { const v = c.brains?.[k] ?? c.feat?.[k]; return Number.isFinite(v) ? v : null; };
-  const mean = (g) => g.reduce((a, c) => a + c.pnlPct, 0) / g.length;
+  const mean = (g) => wstats(g, wt).m;
   // 1) Señales: para cada cerebro y cada dato, ¿la mitad alta ganó más que la baja?
   for (const k of Object.keys(FEATURE_TXT)) {
     if (k === 'score') continue;
     const xs = rows.filter((c) => val(c, k) != null).sort((a, b) => val(a, k) - val(b, k));
     if (xs.length < min || val(xs[0], k) === val(xs.at(-1), k)) continue;
     const half = Math.floor(xs.length / 2), lo = xs.slice(0, half), hi = xs.slice(half);
-    const gap = mean(hi) - mean(lo);
-    if (Math.abs(gap) < 3) continue;   // menos de 3 puntos de diferencia: ruido
-    const w = clamp(gap / 200, -0.04, 0.04) * (xs.length / (xs.length + LEARN_K));
-    out.signals.push({ key: k, label: FEATURE_TXT[k], med: (val(lo.at(-1), k) + val(hi[0], k)) / 2, gap, w, n: xs.length });
+    const A = wstats(hi, wt), B = wstats(lo, wt);
+    const gap = A.m - B.m;
+    // ¿La diferencia es grande comparada con lo que bailan los resultados? (t de Welch). Si no, es ruido.
+    const se = Math.sqrt(A.v / Math.max(1, A.neff) + B.v / Math.max(1, B.neff));
+    const t = se > 0 ? gap / se : (gap ? Infinity : 0);
+    if (Math.abs(gap) < 2 || Math.abs(t) < 1.6) continue;
+    const neff = A.W + B.W;
+    const w = clamp(gap / 200, -0.04, 0.04) * (neff / (neff + LEARN_K)) * clamp(Math.abs(t) / 3, 0.5, 1);
+    out.signals.push({ key: k, label: FEATURE_TXT[k], med: (val(lo.at(-1), k) + val(hi[0], k)) / 2, gap, t, w, n: xs.length });
   }
   out.signals.sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
   out.signals = out.signals.slice(0, 6);
@@ -618,7 +638,9 @@ export const SHADOW_MAX = 12;
 export function shadowStats(closed) {
   const rows = (closed || []).filter((c) => c?.shadow && Number.isFinite(c.pnlPct));
   const part = (g) => (g.length ? { n: g.length, win: g.filter((c) => c.pnlPct > 0).length / g.length, avg: g.reduce((a, c) => a + c.pnlPct, 0) / g.length } : { n: 0, win: 0, avg: 0 });
-  return { all: part(rows), vetoed: part(rows.filter((c) => c.vetoed)), scored: part(rows.filter((c) => !c.vetoed)) };
+  const why = (c) => c.why || (c.vetoed ? 'veto' : 'score');
+  return { all: part(rows), vetoed: part(rows.filter((c) => why(c) === 'veto')), scored: part(rows.filter((c) => why(c) === 'score')),
+    full: part(rows.filter((c) => why(c) === 'full')), late: part(rows.filter((c) => why(c) === 'late')), would: part(rows.filter((c) => why(c) === 'would')) };
 }
 export function perfStats(closed) {
   const rows = (closed || []).filter((c) => Number.isFinite(c?.pnlPct) && Number.isFinite(c?.pnlSol));
@@ -719,9 +741,9 @@ export function decide({ smarts, trends, debate, router, bias, learn }, cfg) {
   if (score == null) return { action: 'skip', score, reason: note('los agentes no tienen datos suficientes') };
   // El cerebro de sesgo sube o baja el listón según el día (nunca por debajo de 0,15).
   const min = Math.max(0.15, cfg.minScore + (bias?.minAdj || 0) + (learn?.minAdj || 0));
-  if (score < min) return { action: 'skip', score, reason: note('nota del consejo {s} (mínimo {m})', { s: score.toFixed(2), m: min.toFixed(2) }) };
+  if (score < min) return { action: 'skip', score, reason: note('nota del consejo {s} (mínimo {m})', { s: `N:${score.toFixed(2)}`, m: `N:${min.toFixed(2)}` }) };
   if (!router?.ok) return { action: 'skip', score, reason: router?.notes?.[0] || note('sin ruta') };
-  return { action: 'buy', score, reason: note('nota del consejo {s}', { s: score.toFixed(2) }) };
+  return { action: 'buy', score, reason: note('nota del consejo {s}', { s: `N:${score.toFixed(2)}` }) };
 }
 
 // ---------- Cerebro «Buscador» ----------

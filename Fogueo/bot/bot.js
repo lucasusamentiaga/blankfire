@@ -36,13 +36,15 @@ const COUNCIL = ['scout', 'safety', 'struct', 'smarts', 'trends', 'ind', 'bias',
 // Números marcados por lib/bot.js («%+:12.5», «%:3», «$:15000») → texto en el idioma actual.
 function fmtVar(v) {
   if (typeof v !== 'string') return esc(v);
-  const m = /^(%\+|%|\$|S):(-?[\d.]+)$/.exec(v);
+  const m = /^(%\+|%|\$|S|N):(-?[\d.]+)$/.exec(v);
   if (!m) return esc(tr(v));
   const n = Number(m[2]);
+  if (m[1] === 'N') return esc(nota(n));   // nota de −1 a +1, con la coma o el punto de tu idioma
   if (m[1] === '$') return esc(fmtCompact(n, '$'));
   if (m[1] === 'S') return esc(fmtSol(n));
   return esc(fmtPct(n, Math.abs(n) < 10 && n % 1 ? 1 : 0, { sign: m[1] === '%+' }));
 }
+const nota = (x) => (Number.isFinite(x) ? x.toFixed(2).replace('.', getLang() === 'en' ? '.' : ',') : '—');
 function say(n) {
   if (!n) return '';
   const vars = n.v ? Object.fromEntries(Object.entries(n.v).map(([k, v]) => [k, fmtVar(v)])) : null;
@@ -55,7 +57,7 @@ const tone = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : 'flat');
 function scoreBar(s, label) {
   if (s == null) return `<span class="sbar na" aria-label="${esc(tr('sin opinión'))}"><i></i></span>`;
   const w = Math.min(50, Math.abs(s) * 50);
-  return `<span class="sbar" role="img" aria-label="${esc(label || tr('nota {s}', { s: s.toFixed(2) }))}"><i class="${s >= 0 ? 'pos' : 'neg'}" style="${s >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%"></i></span>`;
+  return `<span class="sbar" role="img" aria-label="${esc(label || tr('nota {s}', { s: nota(s) }))}"><i class="${s >= 0 ? 'pos' : 'neg'}" style="${s >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%"></i></span>`;
 }
 
 // ---------- Cabecera y números de la sesión ----------
@@ -134,15 +136,14 @@ function valueChart(s, eqNow) {
   const valAt = (t) => { let v = pts[0][1]; for (const p of pts) { if (p[0] > t) break; v = p[1]; } return v; };
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(2)} ${Y(p[1]).toFixed(2)}`).join(' ');
   const area = `${line} L${X(pts.at(-1)[0]).toFixed(2)} 100 L${X(pts[0][0]).toFixed(2)} 100 Z`;
-  const up = eqNow >= c.budgetSol;
+  const up = eqNow >= c.budgetSol, few = pts.length < 3;
   const buys = s.log.filter((l) => l.kind === 'buy').map((l) => `<i class="mk buy" style="left:${X(l.at)}%;top:${Y(valAt(l.at))}%" title="${esc(tr('Compra {s} · {v} SOL', { s: l.symbol, v: fmtSol(l.sol) }))}"></i>`);
   const sells = s.closed.map((x) => `<i class="mk sell ${x.pnlSol >= 0 ? 'up' : 'down'}" style="left:${X(x.closedAt)}%;top:${Y(valAt(x.closedAt))}%" title="${esc(tr('Vende {s} · {p}', { s: x.symbol, p: `${fmtSol(x.pnlSol, { sign: true })} SOL (${fmtPct(x.pnlPct, 1, { sign: true })})` }))}"></i>`);
-  const few = pts.length < 3;
   return `<figure data-tour="chart" class="vchart ${up ? 'up' : 'down'}" aria-label="${esc(tr('Valor de la sesión desde el inicio: {v} SOL', { v: fmtSol(eqNow) }))}">
     <div class="vc-plot">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <line class="base" x1="0" x2="100" y1="${Y(c.budgetSol).toFixed(2)}" y2="${Y(c.budgetSol).toFixed(2)}"/>
-        <path class="area" d="${area}"/><path class="line" d="${line}"/>
+        ${few ? '' : `<path class="area" d="${area}"/>`}<path class="line" d="${line}"/>
       </svg>
       <span class="vc-base" style="top:${Y(c.budgetSol)}%">${tr('inicio {v}', { v: fmtSol(c.budgetSol) })}</span>
       ${buys.slice(-60).join('')}${sells.slice(-60).join('')}
@@ -167,7 +168,7 @@ function ledger(s) {
     <dl data-tour="numbers">
       <div><dt>${tr('Valor de la sesión')}</dt><dd class="num big">${fmtSol(eq)} <small>/ ${fmtSol(c.budgetSol)} SOL</small></dd></div>
       <div><dt>${tr('Resultado')}</dt><dd class="num ${tone(res)}">${fmtSol(res, { sign: true })} SOL <small>${fmtPct(resPct, 1, { sign: true })}</small></dd></div>
-      <div><dt>${tr('Operaciones')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
+      <div><dt>${tr('Cerradas')}</dt><dd class="num">${s.closed.length} <small>${s.closed.length ? tr('{w} ganadas', { w: wins }) : ''}</small></dd></div>
       <div><dt>${tr('En comisiones')}</dt><dd class="num">${fmtSol(fees)} <small>SOL</small></dd></div>
       <div><dt>${tr('Abiertas')}</dt><dd class="num">${nOpen} <small>/ ${c.maxOpen}</small></dd></div>
     </dl>
@@ -200,7 +201,7 @@ function decisionPanel(l) {
   const addr = esc(l.addr || '');
   return `<div class="dp">
     <ul class="council">${rows}</ul>
-    ${ag.learn && (ag.learn.adj || ag.learn.notes?.length) ? `<p class="learned"><b>${tr('Lo aprendido')}</b><span class="num ${tone(ag.learn.adj)}">${ag.learn.adj > 0 ? '+' : ''}${ag.learn.adj.toFixed(2).replace('.', getLang() === 'en' ? '.' : ',')}</span><span>${(ag.learn.notes || []).slice(0, 3).map((n) => say(n)).join(' · ') || tr('nada destacable')}</span></p>` : ''}
+    ${ag.learn && (ag.learn.adj || ag.learn.notes?.length) ? `<p class="learned"><b>${tr('Lo aprendido')}</b><span class="num ${tone(ag.learn.adj)}">${ag.learn.adj > 0 ? '+' : ''}${nota(ag.learn.adj)}</span><span>${(ag.learn.notes || []).slice(0, 3).map((n) => say(n)).join(' · ') || tr('nada destacable')}</span></p>` : ''}
     ${d ? `<div class="debate2">${d.veto ? `<p class="veto">${tr('Veto')}: ${say(d.veto)}</p>` : ''}
       <div class="pros"><h5>${tr('A favor')}</h5><ul>${li(d.bull)}</ul></div>
       <div class="cons"><h5>${tr('En contra')}</h5><ul>${li(d.bear)}</ul></div></div>` : ''}
@@ -250,7 +251,7 @@ function brainPreview() {
   const rows = COUNCIL.map((k) => `<li class="br pv"><span class="br-n">${tr(AGENTS[k].name)}</span><span class="br-f">${tr(BRIEF[k])}</span></li>`).join('');
   const lines = COUNCIL.map((k, i) => { const y = i * ROW + ROW / 2; return `<path class="ln pv" d="M0 ${y} C 40 ${y}, 40 ${H / 2}, 80 ${H / 2}" style="--i:${i}" pathLength="1"/>`; }).join('');
   return `<section class="brains preview" data-tour="council" aria-labelledby="pv-h">
-    <header class="sec-h"><h2 id="pv-h">${tr('Así piensa: ocho cerebros, una decisión')}</h2></header>
+    <header class="sec-h"><h2 id="pv-h">${tr('Así piensa: doce cerebros, una decisión')}</h2></header>
     <p class="hint">${tr('Cada cerebro mira una cosa distinta y da su nota. Luego se juntan: solo compra si la nota final pasa el mínimo y ninguno veta.')}</p>
     <div class="bmap" style="--row:${ROW}px">
       <ul class="blist">${rows}</ul>
@@ -290,7 +291,7 @@ function brainMap(s) {
   }).join('');
   const buy = last?.kind === 'buy';
   const verdict = last
-    ? `<div class="vd ${buy ? 'buy' : 'skip'}"><span class="vd-sym">${esc(last.symbol || '')}</span><b>${tr(buy ? 'Compra' : 'Descarta')}</b>${last.score != null && last.score > -1 ? `<span class="num vd-s">${tr('nota {s}', { s: last.score.toFixed(2) })}</span>` : ''}<span class="vd-r">${buy ? tr('{s} SOL', { s: fmtSol(last.sol) }) : say(last.reason)}</span><span class="vd-t num">${time(last.at)}</span></div>`
+    ? `<div class="vd ${buy ? 'buy' : 'skip'}"><span class="vd-sym">${esc(last.symbol || '')}</span><b>${tr(buy ? 'Compra' : 'Descarta')}</b>${last.score != null && last.score > -1 ? `<span class="num vd-s">${tr('nota {s}', { s: nota(last.score) })}</span>` : ''}<span class="vd-r">${buy ? tr('{s} SOL', { s: fmtSol(last.sol) }) : say(last.reason)}</span><span class="vd-t num">${time(last.at)}</span></div>`
     : `<div class="vd wait"><b>${tr(s.status === 'running' ? 'Buscando…' : 'En pausa')}</b><span class="vd-r">${tr('La primera decisión sale en la primera búsqueda.')}</span></div>`;
   return `<section data-tour="brains" class="brains${fresh ? ' fresh' : ''}" aria-labelledby="brains-h">
     <header class="sec-h"><h2 id="brains-h">${tr('Cómo está pensando')}</h2>${f ? `<span class="muted sm">${tr('última búsqueda hace {t}', { t: fmtDuration(Math.max(0, Date.now() - f.at)) })}</span>` : ''}</header>
@@ -339,7 +340,7 @@ function positions(s) {
       <div class="pos-f"><span>${tr('hace {t} · {r}', { t: fmtDuration(Date.now() - p.openedAt), r: esc(tr(p.route || '')) })}</span><button class="link" data-act="sell" data-key="${esc(p.key)}">${tr('Vender ya')}</button></div>
     </li>`;
   }).join('');
-  return `<section class="side-s" data-tour="positions"><h3>${tr('Posiciones abiertas')}</h3>${list.length ? `<ul class="plist">${rows}</ul>` : `<p class="empty sm">${tr('Ninguna. Solo entra cuando el consejo pasa de {m}.', { m: c.minScore.toFixed(2) })}</p>`}</section>`;
+  return `<section class="side-s" data-tour="positions"><h3>${tr('Posiciones abiertas')}</h3>${list.length ? `<ul class="plist">${rows}</ul>` : `<p class="empty sm">${tr('Ninguna. Solo entra cuando el consejo pasa de {m}.', { m: nota(c.minScore) })}</p>`}</section>`;
 }
 function recapCard(r) {
   const exits = Object.entries(r.exits || {}).map(([k, n]) => `${n} ${tr({ stop: 'por stop', tp: 'en objetivo', trail: 'por giro', time: 'por tiempo', halt: 'por freno', manual: 'a mano' }[k] || k)}`).join(' · ');
@@ -352,6 +353,7 @@ function recapCard(r) {
 }
 function recaps(s) {
   const list = s.recaps.slice().reverse();
+  if (!list.length) return '';   // hasta el primer resumen no ocupa sitio
   return `<section class="side-s"><h3>${tr('Resúmenes cada 12 h')}</h3>${list.length ? `<ul class="rlist">${list.slice(0, 6).map(recapCard).join('')}</ul>` : `<p class="empty sm">${tr('El primero llega a las 12 h de arrancar (o al terminar la sesión).')}</p>`}</section>`;
 }
 
@@ -541,7 +543,7 @@ const fmtFeat = (k, v) => {
   if (['turn', 'accel'].includes(k)) return `×${v.toFixed(1)}`;
   if (k === 'avg' || k === 'mc') return fmtCompact(v, '$');
   if (k === 'ageH') return v < 2 ? `${Math.round(v * 60)} min` : `${Math.round(v)} h`;
-  return v.toFixed(2);
+  return nota(v);
 };
 // ---------- Cómo le va de verdad (todas tus sesiones) ----------
 const EXIT_SHORT = { guard: 'Guardián', tp: 'Objetivo', trail: 'Sigue al precio', stop: 'Stop', time: 'Sin movimiento', halt: 'Freno', manual: 'A mano', other: 'Otras' };
@@ -586,10 +588,12 @@ function shadowBlock() {
   if (S.vetoed.n >= 5 && S.vetoed.avg < 0) verdict = tr('Los vetos aciertan: lo que vetó habría perdido de media {p}.', { p: fmtPct(S.vetoed.avg, 1, { sign: true }) });
   if (S.scored.n >= 10 && S.scored.avg > 2) verdict += ' ' + tr('Ojo: lo que descartó por nota habría ganado {p} de media; puede que sea demasiado exigente (lo aprendido ya lo está corrigiendo).', { p: fmtPct(S.scored.avg, 1, { sign: true }) });
   else if (S.scored.n >= 10 && S.scored.avg <= 0) verdict += ' ' + tr('Y lo que descartó por nota habría perdido: el listón está bien puesto.');
+  if (S.full.n >= 8 && S.full.avg > 2) verdict += ' ' + tr('Las buenas que no cupieron habrían ganado {p}: con más plazas abiertas ganaría más.', { p: fmtPct(S.full.avg, 1, { sign: true }) });
+  if (S.late.n >= 5) verdict += ' ' + (S.late.avg < 0 ? tr('No entrar tarde le ahorró {p} por operación.', { p: fmtPct(-S.late.avg, 1) }) : tr('Las que dejó por llegar tarde habrían ganado {p}: quizá el límite del 6 % es estricto.', { p: fmtPct(S.late.avg, 1, { sign: true }) }));
   return `<section class="side-s shadowb" data-tour="shadow">
     <h3>${tr('Lo que descartó')}</h3>
     <p class="muted sm2">${tr('El cerebro Sombra sigue sin dinero las monedas que no compra, con las mismas salidas, y aprende también de ellas.')}${open ? ' ' + tr('Ahora sigue {n}.', { n: open }) : ''}</p>
-    ${S.all.n ? `<ul class="sh">${row('Vetadas', S.vetoed, tr('{n} vetadas', { n: S.vetoed.n }))}${row('Por nota baja', S.scored, tr('{n} descartadas', { n: S.scored.n }))}</ul>` : ''}
+    ${S.all.n ? `<ul class="sh">${row('Habría comprado', S.would, tr('{n} mientras no operabas', { n: S.would.n }))}${row('Vetadas', S.vetoed, tr('{n} vetadas', { n: S.vetoed.n }))}${row('Por nota baja', S.scored, tr('{n} descartadas', { n: S.scored.n }))}${row('Sin hueco', S.full, tr('{n} buenas que no cupieron', { n: S.full.n }))}${row('Llegaba tarde', S.late, tr('{n} con el precio ya movido', { n: S.late.n }))}</ul>` : ''}
     ${verdict ? `<p class="lr-min">${verdict.trim()}</p>` : ''}
   </section>`;
 }

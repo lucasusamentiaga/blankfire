@@ -56,6 +56,19 @@ const pair = { chainId: 'solana', baseToken: { address: 'X' }, liquidity: { usd:
 const why = filterPair(pair, cfg, { now: Date.now(), held: {}, recent: { X: Date.now() + 3 * 3600e3 } });
 ok(/stop/.test(why[0]?.t || ''), 'moneda castigada tras un stop: el filtro explica por qué no la toca');
 
+// --- Aprendizaje más fino: lo reciente manda y el ruido no se aprende ---
+const NOW = Date.UTC(2026, 11, 3);
+const oldR = Array.from({ length: 40 }, (_, i) => ({ pnlPct: i % 2 ? -8 : 8, closedAt: NOW - 20 * 86400e3, feat: { liqMc: i % 2 ? 0.3 : 0.05 } }));   // hace 20 días: liquidez alta perdía
+const newR = Array.from({ length: 40 }, (_, i) => ({ pnlPct: i % 2 ? 8 : -8, closedAt: NOW - 3600e3, feat: { liqMc: i % 2 ? 0.3 : 0.05 } }));          // hoy: liquidez alta gana
+const R = learnModel([...oldR, ...newR], { now: NOW });
+ok(R.signals.find((x) => x.key === 'liqMc')?.w > 0, 'lo reciente manda sobre lo de hace semanas');
+ok(R.eff < 80 && R.eff > 40, `lo antiguo cuenta menos en la confianza (peso efectivo ${R.eff.toFixed(1)} de 80)`);
+let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const noise = Array.from({ length: 60 }, () => ({ pnlPct: (rnd() - 0.5) * 30, feat: { liqMc: rnd(), h1: rnd() * 100, ageH: rnd() * 48 } }));
+ok(learnModel(noise).signals.length === 0, 'con resultados al azar no aprende ninguna señal');
+const pump = Array.from({ length: 30 }, (_, i) => ({ pnlPct: i === 29 ? 5000 : -3, feat: { liqMc: i === 29 ? 0.9 : rnd() * 0.5 } }));
+ok(!learnModel(pump).signals.some((x) => x.key === 'liqMc' && x.w > 0.02), 'un solo pump enorme no basta para aprender una regla');
+
 // --- Salidas aprendidas ---
 const ex = learnModel(Array.from({ length: 20 }, (_, i) => ({ pnlPct: i % 2 ? 8 : -6, feat: { liqMc: i }, peakPct: i % 2 ? 9 : 6, exit: i % 4 === 0 ? 'time' : i % 2 ? 'tp' : 'stop' })).concat(Array.from({ length: 6 }, () => ({ pnlPct: -2, feat: { liqMc: 1 }, exit: 'time' }))));
 ok(ex.exit.armPct === 5 && ex.exit.holdMul === 0.75, 'aprende a proteger antes y a salir antes de las que no se mueven');
